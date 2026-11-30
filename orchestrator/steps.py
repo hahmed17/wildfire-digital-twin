@@ -361,6 +361,17 @@ def update(state: TwinState) -> dict:
     cache = dict(state["cache"])
     if accepted:   # last two accepted perimeters: what synthetic.py grows from
         cache["good_obs"] = (cache.get("good_obs", []) + [current.model_dump(mode="json")])[-2:]
+    # Where the state now is in time, which is not the same as the last accepted
+    # observation. Every action advances the state to the current observation's
+    # time: assimilate and inflate correct the forecast there, skip takes the
+    # forecast mean there, and a synthetic perimeter is still assimilated there.
+    # The next forecast must start here. Deriving the start from good_obs instead
+    # meant that after a rejection the next cycle re-simulated the interval it had
+    # already covered -- on Border 2, a rejected second cycle made the third
+    # forecast 51.6 hours instead of 44.4, which is the 103 sub-steps against 88
+    # seen in the fault arms.
+    if current is not None:
+        cache["analysis_time"] = current.obs_time.isoformat()
     metrics = {
         "step": state["step"],
         "clock": state["clock"].isoformat(),

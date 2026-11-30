@@ -263,6 +263,36 @@ class TestReplay:
             "DEFAULT_WINDOW_HOURS fallback, so seed_obs_time never reached the "
             "weather agent")
 
+    def test_window_after_a_rejection_does_not_resimulate(
+            self, tmp_path, stubbed, perimeters_available):
+        """A rejected cycle must not lengthen the next forecast.
+
+        Every action leaves the state valid at that cycle's observation time --
+        skip takes the forecast mean there, a synthetic perimeter is assimilated
+        there -- so the next forecast starts there too. Deriving the start from
+        cache["good_obs"], which only records *accepted* observations, made the
+        cycle after a rejection re-cover ground the fire had already crossed. On
+        Border 2 that turned the third forecast from 44.4 hours into 51.6, which
+        is why the fault arms ran 103 sub-steps where the clean arms ran 88.
+        """
+        import csv
+        r = run(tmp_path, policies="rule", scenario="shifted_obs")
+        with open(r.out_dir / "decisions.csv") as f:
+            rows = list(csv.DictReader(f))
+        weather = [x for x in rows if x.get("node") == "weather"]
+        obs = [x for x in rows if x.get("node") == "observation"]
+        assert len(weather) == 3 and len(obs) == 3
+        assert any(x.get("action") == "reject" for x in obs), (
+            "scenario did not produce a rejection, so this proves nothing")
+
+        ts = replay.OBS_TIMESTAMPS
+        gap_2_to_3 = (ts[3] - ts[2]).total_seconds() / 3600
+        gap_1_to_3 = (ts[3] - ts[1]).total_seconds() / 3600
+        third = float(weather[2]["window_hours"])
+        assert third == pytest.approx(gap_2_to_3, abs=0.05), (
+            f"third forecast covered {third} h; expected {gap_2_to_3:.2f} h "
+            f"(previous cycle to this one), not {gap_1_to_3:.2f} h")
+
     def test_seed_obs_time_survives_cache_construction(
             self, tmp_path, stubbed, perimeters_available):
         """replay assigns st["cache"] from a literal, so a key set before that

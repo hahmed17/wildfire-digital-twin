@@ -80,9 +80,24 @@ def forecast_window(state: TwinState) -> tuple[datetime, datetime]:
     end = current.obs_time if current else (state.get("clock") or datetime.utcnow())
 
     cache = state.get("cache") or {}
-    good_obs = cache.get("good_obs", [])
     start = None
-    if good_obs:
+
+    # Where the state is in time, recorded by update() every cycle. This is the
+    # correct start for the next forecast whatever the policy decided, because
+    # every action leaves the state valid at that cycle's observation time.
+    analysis_time = cache.get("analysis_time")
+    if isinstance(analysis_time, str):
+        try:
+            start = datetime.fromisoformat(analysis_time)
+        except ValueError:
+            start = None
+
+    # Fallback for a state written before analysis_time was recorded. Correct only
+    # while every observation has been accepted: after a rejection the last
+    # accepted observation is older than the state, and the window comes out too
+    # long by the interval already covered.
+    good_obs = cache.get("good_obs", [])
+    if start is None and good_obs:
         last = good_obs[-1]
         # good_obs holds model_dump(mode="json") dicts (see steps.update)
         last_time = last.get("obs_time") if isinstance(last, dict) else getattr(last, "obs_time", None)
