@@ -324,6 +324,26 @@ def apply_assimilation(state: TwinState, n_vertex: int = 20,
 
     adapter.save_state(state["state_path"], analysis, new_cov_X, rng)
 
+    # state_path is overwritten every cycle, so without this the only analysis
+    # geometry that survives a run is the final one -- the per-cycle perimeters
+    # cannot be drawn afterwards, and the baseline (which does keep them, as
+    # state_step*.npz) cannot be compared against the arms cycle by cycle.
+    # Written alongside rather than instead, so nothing downstream changes.
+    # t_obs is recorded because a cycle must be identifiable by its timestamp
+    # rather than by its filename.
+    try:
+        run_dir = Path((state.get("cache") or {}).get("run_dir", ""))
+        if run_dir:
+            states = run_dir / "states"
+            states.mkdir(parents=True, exist_ok=True)
+            cur = state.get("current")
+            np.savez(states / f"step{state['step']:02d}.npz",
+                     state=np.asarray(analysis).reshape(-1, 1),
+                     X=new_cov_X,
+                     t_obs=str(cur.obs_time) if cur is not None else "")
+    except Exception:                                            # noqa: BLE001
+        pass   # a figure's input is never worth failing a 12-hour run over
+
     return {"assim_applied": True,
             "vsize_m": verdict.vsize_m, "wsize_m": verdict.wsize_m,
             "inflation": verdict.inflation,
