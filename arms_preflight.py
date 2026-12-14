@@ -3,9 +3,9 @@ Pre-flight for the Fixed vs Rule arms. Run from the repo root before run_arms.py
 
     python arms_preflight.py
 
-Twelve arms share one machine, one quota, and one copy of src/, so a problem that
-costs minutes in a single run costs a day here. Each check below is something that
-has already gone wrong at least once in this project.
+The arms share one machine, one quota, and one copy of src/, so a problem that
+costs minutes in a single run costs a day across the batch. Each check below is
+something that has already gone wrong at least once in this project.
 """
 from __future__ import annotations
 
@@ -40,6 +40,19 @@ def check(name: str, ok: bool, detail: str = "") -> None:
 warnings: list[tuple[str, str]] = []
 
 
+def _n_arms() -> int:
+    """How many arms a default run_arms.py invocation will start.
+
+    Read from run_arms rather than written down, because it was written down
+    once and was wrong by five the moment the language-model arms came back.
+    """
+    try:
+        from orchestrator import run_arms
+        return len(run_arms.DECISION_ARMS) + len(run_arms.ACCURACY_ARMS)
+    except Exception:                                            # noqa: BLE001
+        return 0
+
+
 def warn(name: str, detail: str = "") -> None:
     """Something to know about, but not a reason to refuse to start. A missing LLM
     key is the case this exists for: run_arms defers those arms rather than failing
@@ -49,7 +62,7 @@ def warn(name: str, detail: str = "") -> None:
 
 # --- 1. the FARSITE disk leak ---------------------------------------------
 # Without the fix each sub-step leaves ~13 files behind. One arm at N=300 leaves
-# roughly 600,000; twelve arms would leave millions. This is the check that
+# roughly 600,000; a full batch would leave millions. This is the check that
 # matters most, because the failure mode is a quota error hours in.
 try:
     import farsite
@@ -308,7 +321,7 @@ if warnings:
 failed = [n for n, ok, _ in checks if not ok]
 if failed:
     print(f"\n{len(failed)} check(s) failed. Fix before running run_arms.py --- "
-          "twelve arms multiply any problem by twelve.")
+          f"{_n_arms()} arms multiply any problem by {_n_arms()}.")
     sys.exit(1)
 
 print(f"\nAll {len(checks)} checks passed.")
