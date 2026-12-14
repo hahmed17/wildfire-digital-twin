@@ -18,7 +18,7 @@ from orchestrator import metrics, replay
 base = config.OUTPUT_DIR / "Border_2_Real"
 cyc_of = {str(t)[:16]: c for c, t in enumerate(replay.OBS_TIMESTAMPS[1:], 1)}
 seed = str(replay.OBS_TIMESTAMPS[0])[:16]
-truth = replay._truth_perimeters(replay.PERIMETER_FILE, 20)
+truth = replay._truth_perimeters(replay.PERIMETER_FILE)   # full-resolution truth
 
 print(f"baseline: {base}")
 print(f"seed time: {seed}")

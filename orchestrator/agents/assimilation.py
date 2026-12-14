@@ -51,7 +51,7 @@ DRIFT_HISTORY_LEN = 6
 
 # An innovation above this is "surprising": the observation sits well outside the
 # ensemble spread. 1.0 means "about as far out as a typical member".
-SURPRISE_THRESHOLD = 2.0
+SURPRISE_THRESHOLD = checks.DISAGREEMENT_THRESHOLD
 
 
 # ---------------------------------------------------------------------------
@@ -76,19 +76,39 @@ def default_load_ensemble(state: TwinState) -> tuple[np.ndarray | None, np.ndarr
         return None, None
     try:
         data = np.load(path, allow_pickle=True)
-        forecast = data["zkphat_ensemble"]
+        forecast = np.asarray(data["zkphat_ensemble"])
     except Exception:
         return None, None
 
-    # The observation vector: load it from the current event.
+    # Only the members that returned a perimeter. Failed members are zero columns;
+    # left in, they dominate both the ensemble mean and its spread.
+    if "zero_samples" in data.files:
+        valid = np.ones(forecast.shape[1], dtype=bool)
+        valid[np.asarray(data["zero_samples"], dtype=int)] = False
+        forecast = forecast[:, valid]
+        if forecast.shape[1] == 0:
+            return None, None
+
+    # The observation vector must be in the ensemble's vertex ordering. The forecast
+    # node saved exactly that pair as aligned_obs; reloading the event from disk
+    # instead gives the source file's ordering (Border 2's perimeters are clockwise,
+    # the ensemble is counter-clockwise and rolled), and the innovation then measures
+    # the ordering mismatch -- about 6.8 for a perfect forecast instead of ~0.5.
     obs_vec = None
-    current = state.get("current")
-    if current is not None:
-        try:
-            from orchestrator import adapter
-            obs_vec = adapter.load_observation(current)
-        except Exception:
-            obs_vec = None
+    if "aligned_obs" in data.files:
+        obs_vec = np.asarray(data["aligned_obs"]).reshape(-1, 1)
+    else:
+        current = state.get("current")
+        if current is not None:
+            try:
+                from geometry import align_states
+                from orchestrator import adapter
+                raw_obs = adapter.load_observation(current, n_vertex=None)
+                ref = forecast.mean(axis=1, keepdims=True)
+                _, obs_vec = align_states([ref, raw_obs],
+                                          vertex_count=forecast.shape[0] // 2)
+            except Exception:
+                obs_vec = None
     return forecast, obs_vec
 
 
@@ -325,7 +345,8 @@ def _describe_context(state: TwinState) -> str:
     history = [round(x, 2) for x in (state.get("drift_history") or [])]
     return "\n".join([
         f"- weather agent: {getattr(wx, 'action', 'n/a')} — {getattr(wx, 'reason', '')}",
-        f"- recent normalized innovations (oldest first): {history or 'none yet'}",
+        f"- recent normalized innovations (oldest first; sign + means the observed "
+        f"perimeter was larger than the forecast, - smaller): {history or 'none yet'}",
         f"- previous assimilation decision: {getattr(prev, 'action', 'none (first cycle)')}",
         f"- cycle: {state.get('step', '?')}",
     ])
@@ -433,7 +454,9 @@ def make_assimilation_agent(policy: AssimilationPolicy, load_ensemble=None):
         # 1-2. Innovation needs the ensemble. vsize for the normalisation comes from
         #      the source preset, the same value the decision will use.
         vsize_for_norm = VSIZE_PRESETS.get(signals.source, BASELINE["vsize_m"])
-        forecast, obs_vec = do_load(state)
+        _t_load = time.perf_counter()
+        forecast, obs_vec = do_load(state)          # reading the ensemble: retrieval
+        retrieval_s = time.perf_counter() - _t_load
         innovation = compute_innovation(state, forecast, obs_vec, vsize_for_norm)
         if innovation is not None:
             signals = signals.model_copy(update={"normalized_innovation": innovation})
@@ -465,9 +488,14 @@ def make_assimilation_agent(policy: AssimilationPolicy, load_ensemble=None):
 
         # 5. Drift history: a disagreement is an innovation above the surprise
         #    threshold. compute_signals counts the tail of this list.
+        # Stored signed (+ = observation larger than the forecast mean), so the
+        # streak count can require the misses to be in the same direction.
         history = list(state.get("drift_history") or [])
         if innovation is not None:
-            history = (history + [innovation])[-DRIFT_HISTORY_LEN:]
+            direction = (checks.innovation_direction(forecast, obs_vec)
+                         if forecast is not None and obs_vec is not None else 0)
+            history = (history + [checks.signed_innovation(innovation, direction)]
+                       )[-DRIFT_HISTORY_LEN:]
 
         # 6. Log
         record = DecisionRecord(
@@ -489,6 +517,7 @@ def make_assimilation_agent(policy: AssimilationPolicy, load_ensemble=None):
             decision=verdict.model_dump(),
             overridden_by_guardrail=overridden,
             agent_latency_s=round(time.perf_counter() - t0, 4),
+            retrieval_s=round(retrieval_s, 4),
             tokens=getattr(policy, "last_tokens", 0) or 0,
         )
 

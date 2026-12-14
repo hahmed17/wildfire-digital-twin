@@ -16,14 +16,20 @@ from orchestrator.state import ObservationEvent, ForecastPlan
 from geometry import validate_geom, geom_to_state, resample_state_to_vertex_count
 
 def load_observation(event: ObservationEvent,
-                     n_vertex: int = 20) -> np.ndarray:
+                     n_vertex: int | None = 20) -> np.ndarray:
     """
     Given an ObservationEvent, it opens the file the event points to, 
     extracts that fire perimeter, and returns it in the form the EnKF code expects.
 
     Args:
         event (ObservationEvent): The observation event to be loaded.
-        n_vertex (int): The number of vertices to resample the state to.
+        n_vertex (int | None): The number of vertices to resample the state to.
+            None returns the perimeter at its full resolution. Anything that goes
+            on to align_states must pass None: align_states resamples to the
+            vertex count itself, and resampling an already-resampled 20-vertex
+            polygon a second time cuts its corners off (on Border 2, 4-5% of the
+            area and up to 1.7 km at a vertex, against the notebook's single
+            resample of the full perimeter).
     """
     # Reproject the whole table to metres (EPSG:5070), since the EnKF code expects that.
     # This must happen on the GeoDataFrame: a single Polygon doesn't know its CRS.
@@ -41,7 +47,8 @@ def load_observation(event: ObservationEvent,
     state = geom_to_state(fire_perimeter)
 
     # Reshape to the specified number of vertices to match the model state
-    state = resample_state_to_vertex_count(state, n_vertex)
+    if n_vertex is not None:
+        state = resample_state_to_vertex_count(state, n_vertex)
 
     return state
 
@@ -99,7 +106,7 @@ def fetch_weather(start: datetime,
 # ---------------------------------------------------------------------------
 # Values from the experiment notebook (border2_experiment.ipynb)
 LCP_PATH = config.DATA_DIR / "border2_inputs" / "landscape.lcp"
-FARSITE_PARAMS = {"temperature": 66, "humidity": 0.08}   # °F, fraction (no API source)
+FARSITE_PARAMS = {"temperature": 66, "humidity": 8}   # °F, % RH (no API source; config.DEFAULT_HUMIDITY)
 WIND_SPEED_NOISE_SD = 2.0      # used only when there is a single wind reading
 WIND_DIR_NOISE_SD = 15.0       # degrees
 
@@ -263,6 +270,25 @@ def run_ensemble(state_vec: np.ndarray,
 # EnKF update
 # ---------------------------------------------------------------------------
 
+def inflate_ensemble(zkphat: np.ndarray, zero_samples, inflation: float) -> np.ndarray:
+    """Scale the forecast anomalies of the VALID members about their own mean.
+
+    Failed members are zero columns in zkphat_ensemble. With EPSG:5070 coordinates
+    of order 1e6 m, including them drags the mean hundreds of kilometres toward the
+    origin, and scaling about that mean translates every valid member by
+    (inflation - 1) times the offset -- about 160 km at x1.4 with 52/300 failed,
+    230-460 km at N=4. Failed columns are returned unchanged (still masked later).
+    """
+    Z = np.asarray(zkphat, dtype=float)
+    valid = np.ones(Z.shape[1], dtype=bool)
+    valid[np.asarray(zero_samples, dtype=int)] = False
+    out = Z.copy()
+    if valid.any():
+        mean = Z[:, valid].mean(axis=1, keepdims=True)
+        out[:, valid] = mean + inflation * (Z[:, valid] - mean)
+    return out
+
+
 def enkf_update(
     ens: EnsembleResult,
     obs_vec: np.ndarray,
@@ -312,10 +338,8 @@ def enkf_update(
     # We achieve this by temporarily widening zkphat_ensemble around its mean
     # before passing to enkf_update, then restoring the original dict.
     if inflation != 1.0:
-        Z = raw["zkphat_ensemble"]                        # (n_states, N)
-        mean = Z.mean(axis=1, keepdims=True)
-        inflated_Z = mean + inflation * (Z - mean)
-        raw_for_update = {**raw, "zkphat_ensemble": inflated_Z}
+        raw_for_update = {**raw, "zkphat_ensemble": inflate_ensemble(
+            raw["zkphat_ensemble"], raw["zero_samples"], inflation)}
     else:
         raw_for_update = raw
 

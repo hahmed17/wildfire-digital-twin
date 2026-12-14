@@ -70,7 +70,8 @@ def _run_one_member(args):
         'windspeed':     int(ws),
         'winddirection': int(wd),
         'temperature':   int(params.get('temperature', 66)),
-        'humidity':      float(params.get('humidity', 0.08)),
+        # Relative humidity in PERCENT: it is written into FARSITE's RAWS line.
+        'humidity':      int(round(float(params.get('humidity', 8)))),
         'dt':            args['dt'],
         'farsite_dt_minutes': args.get('farsite_dt_minutes', 30)
     }
@@ -317,7 +318,10 @@ def enkf_update(
     # innovation, and it estimates the state/obs cross-covariance from prior-space
     # anomalies that are only loosely related to the forecast-space anomalies the
     # gain is then applied to.
-    ykhat_ensemble = zkphat_ensemble + rng.normal(0, scale=vsize, size=(n_output, n_samples))
+    # Observation perturbations, one column per member. Drawn here, before the model
+    # noise, so the generator is consumed in the same order as before this change.
+    obs_noise = rng.normal(0, scale=vsize, size=(n_output, n_samples))
+    ykhat_ensemble = zkphat_ensemble + obs_noise     # predicted obs, kept for callers
 
     valid_mask = np.ones(n_samples, dtype=bool)
     valid_mask[zero_samples] = False
@@ -327,48 +331,47 @@ def enkf_update(
     if Ne <= 1:
         raise RuntimeError(f"Too few valid FARSITE samples ({Ne}/{n_samples}). EnKF cannot proceed.")
 
-    # Slice valid ensembles
-    Z = zkphat_ensemble[:, valid_mask]   # (n_states, Ne)
-    Y = ykhat_ensemble[:, valid_mask]    # (n_output, Ne)
-
     # Model error: perturb the forecast MEMBERS, then take the mean and anomalies from
-    # the perturbed ensemble. Adding the noise to the anomalies instead leaves a
-    # non-zero mean in Z_anom (~wsize/sqrt(Ne) per coordinate), which injects a random
-    # offset into the analysis on top of the intended correction.
+    # the perturbed ensemble, so Q is part of the forecast covariance the gain uses.
+    Z = zkphat_ensemble[:, valid_mask]   # (n_states, Ne)
     if float(wsize) > 0:
         Z = Z + rng.normal(0.0, float(wsize), size=Z.shape)
 
     zkphat_mean = Z.mean(axis=1, keepdims=True)
-    ykhat_mean  = Y.mean(axis=1, keepdims=True)
-
-    Z_anom = Z - zkphat_mean
-    Y_anom = Y - ykhat_mean
+    Z_anom = Z - zkphat_mean             # forecast anomalies, P = Z_anom Z_anom^T/(Ne-1)
 
     # Align observation
     aligned_states = align_states([initial_state, observation_state], vertex_count=n_vertex)
     yk = aligned_states[1]                           # (n_output, 1)
-    innovation = yk - ykhat_mean                     # (n_output, 1)
 
-    # Ensemble-space Kalman gain
-    r2   = float(vsize) ** 2
+    # Stochastic EnKF in ensemble space, H = I:
+    #     K = P (P + R)^-1 = Z_anom (Z_anom^T Z_anom + (Ne-1) R)^-1 Z_anom^T,  R = r I
+    #
+    # The gain is built from the FORECAST anomalies. It used to be built from the
+    # predicted-observation anomalies Y_anom = Z_anom + v, whose Gram matrix already
+    # carries R, and (Ne-1)*I then added R a second time -- an effective observation
+    # error of sqrt(2)*vsize. And because the model noise was added to Z after Y was
+    # formed, Q never reached the gain at all.
+    r2 = float(vsize) ** 2
     if r2 <= 0:
         raise ValueError("vsize must be > 0")
     rinv = 1.0 / r2
 
-    S     = rinv * (Y_anom.T @ Y_anom) + (Ne - 1) * np.eye(Ne)
+    S     = rinv * (Z_anom.T @ Z_anom) + (Ne - 1) * np.eye(Ne)
     eps   = 1e-10 * (np.trace(S) / S.shape[0])
     S_reg = S + eps * np.eye(Ne)
 
-    rhs           = rinv * (Y_anom.T @ innovation)
-    w             = np.linalg.solve(S_reg, rhs)
-    adjusted_state = zkphat_mean + (Z_anom @ w)
+    # Perturbed observations, centred so their sample mean is exactly zero: the
+    # analysis mean is then exactly zkphat_mean + K (yk - zkphat_mean).
+    V = obs_noise[:, valid_mask]
+    V = V - V.mean(axis=1, keepdims=True)
 
-    # Analysis ensemble
-    xkphat_ensemble = np.zeros((n_states, n_samples))
-    innovation_all  = yk - Y                                      # (n_output, Ne)
-    rhs_all         = rinv * (Y_anom.T @ innovation_all)         # (Ne, Ne)
-    W_all           = np.linalg.solve(S_reg, rhs_all)            # (Ne, Ne)
+    innovation_all  = (yk + V) - Z                               # (n_output, Ne)
+    W_all           = np.linalg.solve(S_reg, rinv * (Z_anom.T @ innovation_all))
     xkphat_valid    = Z + (Z_anom @ W_all)                       # (n_states, Ne)
+    adjusted_state  = xkphat_valid.mean(axis=1, keepdims=True)
+
+    xkphat_ensemble = np.zeros((n_states, n_samples))
     xkphat_ensemble[:, valid_mask]  = xkphat_valid
     xkphat_ensemble[:, ~valid_mask] = adjusted_state
 

@@ -62,6 +62,20 @@ def stubbed(monkeypatch):
     monkeypatch.setattr(adapter, "run_ensemble", _stub_ensemble())
 
 
+@pytest.fixture(autouse=True)
+def no_weather_service(monkeypatch):
+    """Keep the replay tests off the network. Without this every replay() called the
+    live Firemap weather service, so the suite's result depended on whether
+    firemap.sdsc.edu answered (and took ~20 s longer when it did not). The readings
+    are a steady, ordinary wind; scenarios that need a broken service build their
+    own fetch inside replay()."""
+    import firemap
+    monkeypatch.setattr(
+        firemap, "query_weather_for_timestep",
+        lambda lat, lon, start_time, end_time, verbose=False: ([8.0, 9.0, 10.0],
+                                                               [60.0, 65.0, 70.0]))
+
+
 @pytest.fixture
 def perimeters_available():
     p = Path(replay.PERIMETER_FILE)

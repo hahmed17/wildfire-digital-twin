@@ -115,7 +115,10 @@ class TestSeedState:
         steps.seed_state(path, event(perimeters, 0, 0), n_vertex=N_VERTEX, seed=7)
 
         vec, cov, rng = adapter.load_state(path)
-        assert vec.reshape(-1, 1).shape == (N_STATES, 1)
+        # The seed is stored at full resolution, like the notebook's
+        # geom_to_state(perimeters_gdf.geometry.iloc[0]); the first forecast's
+        # align_states resamples it to N_VERTEX once.
+        assert vec.size % 2 == 0 and vec.size >= N_STATES
         assert cov.shape == (N_STATES, N_STATES)
         assert rng is not None
 
@@ -132,7 +135,7 @@ class TestSeedState:
         steps.seed_state(path, ev, n_vertex=N_VERTEX)
         vec, _, _ = adapter.load_state(path)
         assert np.allclose(np.asarray(vec).ravel(),
-                           np.asarray(adapter.load_observation(ev, N_VERTEX)).ravel())
+                           np.asarray(adapter.load_observation(ev, None)).ravel())
 
 
 # ---------------------------------------------------------------------------
@@ -295,8 +298,9 @@ class TestApplyAssimilation:
                          ("inflated", verdict("inflate_and_assimilate",
                                               inflation=2.0))]:
             st = _forecast_once(perimeters, tmp_path, monkeypatch)
-            before, _, _ = adapter.load_state(st["state_path"])
-            obs = adapter.load_observation(st["current"], N_VERTEX)
+            # The prior the update starts from: the aligned one saved with the
+            # ensemble (the seed itself is stored at full resolution).
+            before = np.load(st["ensemble_path"])["aligned_prior"]
             st["assim_verdict"] = v
             steps.apply_assimilation(st, n_vertex=N_VERTEX)
             after, _, _ = adapter.load_state(st["state_path"])

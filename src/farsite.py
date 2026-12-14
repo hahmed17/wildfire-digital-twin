@@ -41,32 +41,42 @@ NO_BARRIER_PATH    = _DIR / "NoBarrier" / "NoBarrier.shp"
 FARSITE_TMP_DIR    = _DIR / "tmp"
 
 # ============================================================================
-# CONSTANTS  (inlined from config.py — identical values)
+# CONSTANTS  (from config.py — the single source of truth)
 # ============================================================================
-MAX_FARSITE_TIMESTEP                 = 30
+# These used to be inlined here with values that had drifted from config.py:
+#   FARSITE_SPOT_PROBABILITY  .5          vs 0 in config.py
+#   FUEL_MOISTURES_DATA       [0,7,4,7,…] vs [0,3,4,6,…] (1-h wetter than 10-h)
+#   DEFAULT_HUMIDITY          .08         vs 8 -- the RAWS weather line takes
+#                                            relative humidity in PERCENT, so .08
+#                                            told FARSITE the air was at 0.08 % RH.
+# Every run used the farsite.py values. Importing them removes the second copy.
+from config import (                                     # noqa: E402
+    MAX_FARSITE_TIMESTEP,
+    FARSITE_MIN_IGNITION_VERTEX_DISTANCE,
+    FARSITE_SPOT_GRID_RESOLUTION,
+    FARSITE_SPOT_PROBABILITY,
+    FARSITE_SPOT_IGNITION_DELAY,
+    FARSITE_MINIMUM_SPOT_DISTANCE,
+    FARSITE_ACCELERATION_ON,
+    FARSITE_FILL_BARRIERS,
+    SPOTTING_SEED,
+    FUEL_MOISTURES_DATA,
+    RAWS_ELEVATION,
+    RAWS_UNITS,
+    DEFAULT_TEMPERATURE,
+    DEFAULT_HUMIDITY,
+    DEFAULT_PRECIPITATION,
+    DEFAULT_CLOUDCOVER,
+    FOLIAR_MOISTURE_CONTENT,
+    CROWN_FIRE_METHOD,
+    WRITE_OUTPUTS_EACH_TIMESTEP,
+    DEFAULT_DIST_RES,
+    DEFAULT_PERIM_RES,
+)
 
-FARSITE_MIN_IGNITION_VERTEX_DISTANCE = 15.0
-FARSITE_SPOT_GRID_RESOLUTION         = 60.0
-FARSITE_SPOT_PROBABILITY             = .5
-FARSITE_SPOT_IGNITION_DELAY          = 0
-FARSITE_MINIMUM_SPOT_DISTANCE        = 60
-FARSITE_ACCELERATION_ON              = 1
-FARSITE_FILL_BARRIERS                = 1
-SPOTTING_SEED                        = 253114
-
-FUEL_MOISTURES_DATA         = [[0, 7, 4, 7, 30, 60]]
-RAWS_ELEVATION              = 2501
-RAWS_UNITS                  = 'English'
-DEFAULT_TEMPERATURE         = 66
-DEFAULT_HUMIDITY            = .08
-DEFAULT_PRECIPITATION       = 0
-DEFAULT_CLOUDCOVER          = 0
-FOLIAR_MOISTURE_CONTENT     = 100
-CROWN_FIRE_METHOD           = 'ScottReinhardt'
-WRITE_OUTPUTS_EACH_TIMESTEP = 0
-
-DEFAULT_DIST_RES  = 150
-DEFAULT_PERIM_RES = 150
+# Threads per FARSITE process. Each ensemble member is already its own worker
+# process, so 4 threads x 12 workers asked for 48 threads on a 12-worker pool.
+FARSITE_THREADS = 1
 
 
 # ============================================================================
@@ -251,7 +261,7 @@ class Farsite:
 
         self.debug = debug
 
-    def run(self, timeout=20, ncores=4):
+    def run(self, timeout=20, ncores=FARSITE_THREADS):
         """Execute FARSITE. Returns subprocess return code."""
         log_dir = Path(self.tmpfolder) / "farsite_logs"
         log_dir.mkdir(parents=True, exist_ok=True)
@@ -279,8 +289,25 @@ class Farsite:
         if len(gdf) == 0:
             return None
 
-        geom = gdf['geometry'][0]
-        return Polygon(geom.coords)
+        # Take the largest polygon over ALL features, not feature 0. The file can
+        # hold more than one record -- a perimeter per FARSITE timestep, and spot
+        # fires when spotting is on -- and feature 0 is the earliest or an arbitrary
+        # one. `Polygon(geom.coords)` also raised on a MultiLineString, which turned
+        # a successful run into a "failed" member. The fire only grows within a
+        # sub-step, so the largest polygon is the final main-fire perimeter.
+        from shapely.ops import polygonize, unary_union
+        polys = []
+        for geom in gdf.geometry:
+            if geom is None or geom.is_empty:
+                continue
+            if geom.geom_type in ("Polygon", "MultiPolygon"):
+                polys.extend(getattr(geom, "geoms", [geom]))
+            else:
+                polys.extend(polygonize(unary_union(geom)))
+        polys = [p for p in polys if p.area > 0]
+        if not polys:
+            return None
+        return max(polys, key=lambda p: p.area)
         
 
 
@@ -315,79 +342,20 @@ def cleanup_farsite_outputs(run_id, base_dir):
 def forward_pass_farsite(poly, params, start_time, lcppath,
                          dist_res=30, perim_res=60, debug=False):
     """
-    Run FARSITE forward simulation for specified time period.
-    Exact copy of the working implementation from the Firemap repo.
+    Run FARSITE forward over params['dt'] and return the final perimeter.
 
-    Args:
-        poly:        Initial fire perimeter (Shapely Polygon, EPSG:5070)
-        params:      Dict with 'windspeed' (int), 'winddirection' (int), 'dt' (timedelta)
-        start_time:  Start time (datetime or "YYYY-MM-DD HH:MM:SS" string)
-        lcppath:     Path to .lcp landscape file
-        dist_res:    Distance resolution (meters)
-        perim_res:   Perimeter resolution (meters)
-        debug:       Keep intermediate files if True
+    Kept for backward compatibility; delegates to forward_pass_farsite_multistep.
+    The old body split the interval with `dt.seconds`, which drops whole days, set
+    the sub-step to the entire interval so it never actually split anything, never
+    advanced the start time between runs, and cleaned up a run_id that named no
+    file. Use forward_pass_farsite_multistep directly in new code.
 
     Returns:
         Final fire perimeter as Shapely Polygon, or None on failure
     """
-    dt      = params['dt']
-    MAX_SIM = int(dt.total_seconds() / 60)
-
-    if dist_res > 500:
-        warnings.warn(f'dist_res ({dist_res}) must be 1-500. Setting to 500')
-        dist_res = 500
-    if perim_res > 500:
-        warnings.warn(f'perim_res ({perim_res}) must be 1-500. Setting to 500')
-        perim_res = 500
-
-    run_id = uuid.uuid4().hex
-
-    # Run multiple FARSITE steps if needed
-    number_of_farsites = dt.seconds // (MAX_SIM * 60)
-    for i in range(number_of_farsites):
-        new_params = {
-            'windspeed':     params['windspeed'],
-            'winddirection': params['winddirection'],
-            'temperature':     params['temperature'],
-            'humidity': params['humidity'],
-            'dt':            datetime.timedelta(minutes=MAX_SIM)
-        }
-        farsite = Farsite(poly, new_params, start_time=start_time,
-                          lcppath=lcppath, dist_res=dist_res,
-                          perim_res=perim_res, debug=debug)
-        farsite.run()
-        out = farsite.output_geom()
-        if out is None:
-            print("FARSITE output geometry is None")
-            return None
-        poly = validate_geom(out)
-
-    # Handle remaining time
-    remaining_dt = dt - number_of_farsites * datetime.timedelta(minutes=MAX_SIM)
-    if remaining_dt < datetime.timedelta(minutes=10):
-        cleanup_farsite_outputs(run_id, str(FARSITE_TMP_DIR))
-        return poly
-
-    new_params = {
-        'windspeed':     params['windspeed'],
-        'winddirection': params['winddirection'],
-        'temperature':     params['temperature'],
-        'humidity': params['humidity'],
-        'dt':            remaining_dt
-    }
-    farsite = Farsite(poly, new_params, start_time=start_time,
-                      lcppath=lcppath, dist_res=dist_res,
-                      perim_res=perim_res, debug=debug)
-    farsite.run()
-    out = farsite.output_geom()
-
-    if out is None:
-        print("No output perimeter produced; keeping outputs for inspection.")
-        return None
-
-    cleanup_farsite_outputs(farsite.id, str(FARSITE_TMP_DIR))
-    return out
-
+    return forward_pass_farsite_multistep(poly, params, start_time, lcppath,
+                                          dist_res=dist_res, perim_res=perim_res,
+                                          debug=debug)
 
 
 def forward_pass_farsite_multistep(poly, params, start_time, lcppath,

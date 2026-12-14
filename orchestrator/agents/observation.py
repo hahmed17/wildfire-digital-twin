@@ -167,14 +167,12 @@ def compute_signals(state: TwinState) -> Signals:
     _agrees_firms = checks.agrees_with_firms(cur_poly, hotspots)
 
     # consecutive disagreements (from drift_history stored by assimilation agent)
+    # Consecutive disagreements IN THE SAME DIRECTION. drift_history holds signed
+    # innovations (+ = observed larger than forecast); the threshold is the one the
+    # assimilation policy calls "surprising". This used to count any |v| > 1.5,
+    # whatever its sign, against a 2.0 surprise threshold.
     drift_history: list[float] = state.get("drift_history") or []
-    # count the tail of the drift_history where values were > 1.5 (disagreement)
-    consec = 0
-    for v in reversed(drift_history):
-        if v > 1.5:
-            consec += 1
-        else:
-            break
+    consec = checks.consecutive_same_direction(drift_history)
 
     source: Source = current.source if current else "mapped_perimeter"
 
@@ -549,7 +547,12 @@ def make_observation_agent(policy: ObservationPolicy, hotspot_path: str | None =
         if hotspot_path is not None:
             state = {**state, "cache": {**(state.get("cache") or {}),
                                         "hotspot_path": hotspot_path}}
+        # Reading the perimeters and the FIRMS CSV is data retrieval, which the
+        # baseline does not do but which is not deciding either. Timed separately so
+        # decision time (agent_latency_s - retrieval_s) is not mostly file I/O.
+        _t_signals = time.perf_counter()
         signals = compute_signals(state)
+        retrieval_s = time.perf_counter() - _t_signals
 
         # 2. Policy decides
         verdict, plan = policy.decide(state, signals)
@@ -592,6 +595,7 @@ def make_observation_agent(policy: ObservationPolicy, hotspot_path: str | None =
             decision=verdict.model_dump(),
             overridden_by_guardrail=overridden,
             agent_latency_s=round(time.perf_counter() - t0, 4),
+            retrieval_s=round(retrieval_s, 4),
             tokens=getattr(policy, "last_tokens", 0) or 0,
         )
 

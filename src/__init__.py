@@ -21,7 +21,6 @@ from geometry import (
 
 from farsite import (
     forward_pass_farsite,
-    forward_pass_farsite_24h,
     cleanup_farsite_outputs,
 )
 
@@ -40,7 +39,7 @@ __all__ = [
     'config', 'geometry', 'farsite', 'enkf', 'firemap',
     'geom_to_state', 'state_to_geom', 'validate_geom',
     'align_states', 'plot_geometry',
-    'forward_pass_farsite', 'forward_pass_farsite_24h', 'cleanup_farsite_outputs',
+    'forward_pass_farsite', 'cleanup_farsite_outputs',
     'adjusted_state_EnKF_farsite', 'sample_windspeed', 'sample_winddirection',
     'fetch_fire_perimeters', 'fetch_weather',
 ]

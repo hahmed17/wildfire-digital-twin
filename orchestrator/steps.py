@@ -144,8 +144,15 @@ def make_forecast(lcp_path: str | Path | None = None,
         current = state.get("current")
         if current is None:
             raise ValueError("forecast: state['current'] is unset — receive must run first")
-        obs_vec = adapter.load_observation(current, n_vertex=n_vertex)
-        obs_vec, prior_state = align_states([obs_vec, prior_state],
+        # Full resolution: align_states does the one resample to n_vertex, exactly
+        # as the notebook does with geom_to_state(next_obs['geometry']).
+        obs_vec = adapter.load_observation(current, n_vertex=None)
+        # The PRIOR is the reference and the observation is rolled to match it. The
+        # other way round rolls (and, for a clockwise source file, reverses) the
+        # prior while its covariance X keeps the old vertex order, so the Cholesky
+        # perturbations put one vertex's variance on another. enkf.enkf_update
+        # already aligns with the prior as reference; this makes the two agree.
+        prior_state, obs_vec = align_states([prior_state, obs_vec],
                                             vertex_count=n_vertex)
 
         # Same interval the weather agent fetched, so the winds match the forecast window.
@@ -234,7 +241,10 @@ def seed_state(path: str | Path, event: ObservationEvent, n_vertex: int = 20,
     """
     from orchestrator import adapter
 
-    state_vec = adapter.load_observation(event, n_vertex=n_vertex)
+    # Full resolution, as the notebook's geom_to_state(perimeters_gdf.geometry.iloc[0]):
+    # the first forecast's align_states resamples it to n_vertex once. Resampling
+    # here as well would make the first prior a twice-resampled polygon.
+    state_vec = adapter.load_observation(event, n_vertex=None)
     cov_X = cov_scale * np.eye(2 * n_vertex)
     adapter.save_state(path, state_vec, cov_X, np.random.default_rng(seed))
 
@@ -275,6 +285,14 @@ def apply_assimilation(state: TwinState, n_vertex: int = 20,
     from orchestrator import adapter
 
     _, prior_cov_X, rng = adapter.load_state(state["state_path"])
+    # Continue the random stream from where the forecast left it. state_path still
+    # holds the generator as it was BEFORE the forecast drew its winds and
+    # perturbations, so without this the update re-draws its observation and model
+    # noise from the stream the forecast already consumed -- and can never match the
+    # notebook, which threads one generator straight through forecast and update.
+    rng_state = (state.get("cache") or {}).get("rng_state")
+    if rng_state is not None:
+        rng.bit_generator.state = rng_state
     data = np.load(ens_path, allow_pickle=True)
     n_states = 2 * n_vertex
 
@@ -286,9 +304,9 @@ def apply_assimilation(state: TwinState, n_vertex: int = 20,
         prior_state = data["aligned_prior"]
     else:
         from geometry import align_states
-        obs_vec = adapter.load_observation(current, n_vertex=n_vertex)
+        obs_vec = adapter.load_observation(current, n_vertex=None)
         prior_state, _, _ = adapter.load_state(state["state_path"])
-        obs_vec, prior_state = align_states([obs_vec, prior_state],
+        prior_state, obs_vec = align_states([prior_state, obs_vec],
                                             vertex_count=n_vertex)
 
     if action == "skip":
@@ -390,7 +408,11 @@ def _divergence_check(state: TwinState, data, analysis, prior_state):
     try:
         dt_minutes = 0.0
         current = state.get("current")
-        prev_iso = (state.get("cache") or {}).get("analysis_time")
+        cache = state.get("cache") or {}
+        # analysis_time is only written by update(); before the first update the
+        # state sits at the initial condition, so fall back to its time. Without
+        # this, cycle 1 ran with dt=0 and the centroid test was skipped entirely.
+        prev_iso = cache.get("analysis_time") or cache.get("seed_obs_time")
         if current is not None and prev_iso:
             dt_minutes = max(
                 0.0,

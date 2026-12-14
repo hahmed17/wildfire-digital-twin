@@ -63,7 +63,7 @@ def main(argv: list[str]) -> int:
 
     from orchestrator import metrics, replay
 
-    truth = replay._truth_perimeters(replay.PERIMETER_FILE, args.n_vertex)
+    truth = replay._truth_perimeters(replay.PERIMETER_FILE)   # full-resolution truth
     if not truth:
         print("could not load truth perimeters")
         return 2

@@ -159,6 +159,49 @@ def normalized_innovation(
     return inn_norm / denom if denom > 0 else float("inf")
 
 
+# An innovation above this is a disagreement between forecast and observation.
+# One constant for every consumer: the assimilation policy's "surprising" cut, the
+# observation agent's streak count and the run metrics used to disagree (2.0 vs 1.5).
+DISAGREEMENT_THRESHOLD = 2.0
+
+
+def innovation_direction(forecast_ensemble: np.ndarray, obs_vec: np.ndarray) -> int:
+    """+1 if the observation is larger than the forecast mean, -1 if smaller, 0 if
+    either cannot be measured. "Missed in the same direction" means the same sign on
+    consecutive cycles: a forecast that keeps under-predicting has drifted, one that
+    misses high and then low has not."""
+    try:
+        Z = np.asarray(forecast_ensemble)
+        mean_poly = _state_to_polygon(Z.mean(axis=1))
+        obs_poly = _state_to_polygon(obs_vec)
+        if mean_poly is None or obs_poly is None:
+            return 0
+        diff = obs_poly.area - mean_poly.area
+        return 0 if diff == 0 else (1 if diff > 0 else -1)
+    except Exception:
+        return 0
+
+
+def signed_innovation(magnitude: float, direction: int) -> float:
+    """Normalized innovation carrying the miss direction in its sign (drift_history)."""
+    return float(magnitude) * (-1.0 if direction < 0 else 1.0)
+
+
+def consecutive_same_direction(history, threshold: float = DISAGREEMENT_THRESHOLD) -> int:
+    """Length of the tail of `history` (signed innovations, oldest first) in which
+    every entry is a disagreement (|v| > threshold) in the same direction."""
+    count, sign = 0, 0
+    for v in reversed(list(history or [])):
+        if abs(v) <= threshold:
+            break
+        s = 1 if v > 0 else -1
+        if sign and s != sign:
+            break
+        sign = s
+        count += 1
+    return count
+
+
 # ---------------------------------------------------------------------------
 # § contains_previous  (forecast-independent)
 # ---------------------------------------------------------------------------

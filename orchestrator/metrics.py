@@ -23,8 +23,8 @@ from shapely import make_valid
 from shapely.geometry import MultiPolygon, Polygon
 
 # An innovation above this counts as the forecast disagreeing with the observation.
-# Matches the threshold agents/observation.compute_signals uses for its streak count.
-DISAGREEMENT_THRESHOLD = 1.5
+# Imported, so it cannot drift from the streak count and the surprise threshold.
+from orchestrator.checks import DISAGREEMENT_THRESHOLD  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -204,8 +204,9 @@ def behaviour_summary(log: Iterable) -> dict[str, Any]:
         "agent_latency_s_max": max((r["agent_latency_s"] for r in decided), default=0.0),
         # Latency minus the data retrieval the baseline also performs (the weather
         # service round trip). This is the quantity to quote as orchestration
-        # overhead. Only the weather fetch is instrumented, so everything else
-        # still counts in full and the figure is an upper bound.
+        # overhead. Retrieval is timed in all three agents: the weather fetch, the
+        # observation agent's perimeter/FIRMS reads and the assimilation agent's
+        # ensemble load.
         # An LLM arm whose endpoint was flaky is partly a rule arm, and the
         # comparison is contaminated in proportion to this rate. The rate is taken
         # over decisions where a fallback was possible at all, so the denominator
@@ -274,7 +275,7 @@ def score_run(final_state: dict, observed_states: dict[int, Any] | None = None,
         "accuracy": accuracy,
         "behaviour": behaviour_summary(final_state.get("log", [])),
         "drift_history": drift,
-        "disagreements": sum(1 for v in drift if v > DISAGREEMENT_THRESHOLD),
+        "disagreements": sum(1 for v in drift if abs(v) > DISAGREEMENT_THRESHOLD),
     }
 
 

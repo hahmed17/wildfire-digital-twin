@@ -71,7 +71,7 @@ OBS_TIMESTAMPS = [
 
 # Weather query location (fire centroid) and FARSITE params, from the notebook.
 WX_LAT, WX_LON = 32.59588662537945, -116.85708741551528
-FARSITE_PARAMS = {"temperature": 66, "humidity": 0.08}
+FARSITE_PARAMS = {"temperature": 66, "humidity": 8}   # °F, % RH -- FARSITE's RAWS line takes percent
 
 N_VERTEX = 20
 INITIAL_COV_SCALE = 1000.0      # the notebook's X = 1000 * I
@@ -364,7 +364,16 @@ def replay(policies: Policies = "fixed",
                    # Border 2, one hour instead of 26.2. It belongs in this literal
                    # rather than being added before it: this assignment replaces
                    # the whole cache, so anything set earlier is discarded.
-                   "seed_obs_time": seed_event.obs_time.isoformat()}
+                   "seed_obs_time": seed_event.obs_time.isoformat(),
+                   # The initial condition is a real, accepted perimeter and the
+                   # state is valid at its time. Recording it as such gives cycle 1
+                   # a reference: containment and growth can be judged against it,
+                   # synthesis can grow from it, and the "no prior state" guardrails
+                   # (which key on prev_obs_path / good_obs) no longer fire on a
+                   # state that seed_state has already initialised.
+                   "good_obs": [seed_event.model_dump(mode="json")],
+                   "analysis_time": seed_event.obs_time.isoformat()}
+    st["prev_obs_path"] = seed_event.path
 
     # Ground truth for scoring: always the clean perimeter for that cycle, read
     # straight from the source file. Accuracy must NOT be measured against the
@@ -373,7 +382,7 @@ def replay(policies: Policies = "fixed",
     # faithfully reproducing the fault. With a mislabeled observation that inverted
     # the result: the arm that swallowed the bad perimeter scored better than the
     # arm that rejected it.
-    truth_states: dict[int, Any] = _truth_perimeters(perimeter_file, n_vertex)
+    truth_states: dict[int, Any] = _truth_perimeters(perimeter_file)   # full resolution
 
     assimilated_states: dict[int, Any] = {}   # what the filter actually saw
     analysis_states: dict[int, Any] = {}
@@ -453,11 +462,17 @@ def replay(policies: Policies = "fixed",
                         config=config)
 
 
-def _truth_perimeters(perimeter_file: str, n_vertex: int) -> dict[int, Any]:
+def _truth_perimeters(perimeter_file: str,
+                      n_vertex: int | None = None) -> dict[int, Any]:
     """{cycle: true perimeter state vector} from the unfaulted source file.
 
     Cycle numbering matches TwinState["step"], which is 1-based, so cycle 1 is
     SELECTED_IDX[1] — the first perimeter actually assimilated.
+
+    n_vertex=None (the default) keeps the official perimeter at full resolution.
+    Truth must not be resampled: a 20-vertex polygon cuts the corners off the real
+    perimeter (about 8% of the area on Border 2), so IoU against it measures
+    agreement with a smoothed stand-in rather than with what burned.
     """
     from orchestrator import adapter
 

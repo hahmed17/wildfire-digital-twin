@@ -250,9 +250,11 @@ def fetch_weather(lat, lon, start_dt, end_dt, verbose=True):
         if obs_df.empty:
             raise ValueError('all observations are NaN')
 
-        # Use the mean over the window
+        # Mean over the window. Direction is circular: the arithmetic mean of 350
+        # and 10 degrees is 180, the opposite of the wind that blew.
         ws = float(obs_df['windspeed'].mean())
-        wd = float(obs_df['winddirection'].mean())
+        _rad = np.deg2rad(obs_df['winddirection'].astype(float).to_numpy())
+        wd = float(np.degrees(np.arctan2(np.sin(_rad).mean(), np.cos(_rad).mean())) % 360)
 
         if verbose:
             print(f"  Retrieved {len(obs_df)} observations")
