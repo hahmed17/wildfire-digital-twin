@@ -492,15 +492,23 @@ def make_weather_agent(
         # 4. Policy decides
         verdict, plan = policy.decide(state, weather, shift)
 
-        # Guardrail: a fetch failure is always worth flagging, whatever the policy said.
+        # Guardrail: a forecast must never be driven by fabricated weather while the
+        # record says conditions were ordinary. Two ways that happens, and only the
+        # first used to be caught: the fetch raises, or the fetch SUCCEEDS and hands
+        # back firemap's static fallback. The second is the quiet one -- a policy that
+        # reads no evidence reports `normal`, the retrieval time looks healthy, and
+        # nothing downstream can tell the run apart from one on real readings. It is
+        # what made every arm of an entire batch unusable without any of them failing.
         overridden = False
-        if fetch_error is not None and verdict.action == "normal":
+        if verdict.action == "normal" and (fetch_error is not None or _is_fallback(weather)):
+            cause = (f"weather fetch failed ({fetch_error})" if fetch_error is not None
+                     else "the weather service returned its static fallback")
             verdict = WeatherVerdict(
                 action="fallback_weather",
                 used_fallback=True,
                 wind_shift=shift,
-                reason=(f"Guardrail: weather fetch failed ({fetch_error}); "
-                        "using the static fallback. Forecast uncertainty is higher."),
+                reason=(f"Guardrail: {cause}; using the static fallback. "
+                        "Forecast uncertainty is higher."),
             )
             overridden = True
 

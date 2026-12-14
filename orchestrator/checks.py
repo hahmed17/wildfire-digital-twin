@@ -479,3 +479,125 @@ def wind_shift(
     dir_delta = min(raw_diff, 360 - raw_diff)
 
     return dir_delta >= deg_thresh or spd_delta >= speed_thresh_mph
+
+# ---------------------------------------------------------------------------
+# § Divergence invariant — a check on the analysis, not on the decision
+#
+# The other three invariants in this system constrain how an OBSERVATION is
+# used. None of them looks at what the filter produces, and a policy can select
+# a defensible action at every individual cycle and still drive the state to
+# somewhere impossible: repeatedly inflating a rank-deficient covariance has
+# nothing to pull it back. That is a property of the guardrail set rather than
+# of any one decision, so the check belongs on the output.
+#
+# Two ways an analysis can be wrong regardless of the reasoning behind it:
+#
+#   it moved further than a fire could have spread in the interval, or
+#   its area changed by orders of magnitude.
+#
+# Both bounds are deliberately loose. This is a divergence detector, not an
+# accuracy test -- a false trip discards a real correction, which costs more
+# than letting a merely surprising analysis through.
+# ---------------------------------------------------------------------------
+
+# A centroid cannot outrun the fire's own leading edge, so the spread ceiling
+# over the interval is already a generous bound on how far it may travel.
+CENTROID_SLACK = 1.0
+
+# Two orders of magnitude in either direction. The Border 2 fire grew sevenfold
+# between two successive perimeters, so the trip point sits an order of
+# magnitude above the largest real growth this twin has been asked to track.
+AREA_RATIO_LIMIT = 100.0
+
+
+class DivergenceVerdict:
+    """Why an analysis was or was not judged divergent, with the numbers behind it.
+
+    Plain class rather than a NamedTuple so that adding a measurement later cannot
+    change the meaning of positional unpacking at an existing call site.
+    """
+
+    __slots__ = ("ok", "reason", "centroid_move_m", "centroid_limit_m", "area_ratio")
+
+    def __init__(self, ok: bool, reason: str, centroid_move_m: float | None = None,
+                 centroid_limit_m: float | None = None, area_ratio: float | None = None):
+        self.ok = ok
+        self.reason = reason
+        self.centroid_move_m = centroid_move_m
+        self.centroid_limit_m = centroid_limit_m
+        self.area_ratio = area_ratio
+
+    def as_dict(self) -> dict:
+        """The form written into a cycle's metrics and the decision record."""
+        return {"ok": self.ok, "reason": self.reason,
+                "centroid_move_m": self.centroid_move_m,
+                "centroid_limit_m": self.centroid_limit_m,
+                "area_ratio": self.area_ratio}
+
+    def __repr__(self) -> str:          # pragma: no cover - debugging aid
+        return f"DivergenceVerdict(ok={self.ok}, reason={self.reason!r})"
+
+
+def analysis_diverged(
+    analysis_state,
+    prior_state,
+    dt_minutes: float,
+    wind_speed_mph: float = 0.0,
+    max_rate_m_per_min: float = MAX_SPREAD_RATE_M_PER_MIN,
+    area_ratio_limit: float = AREA_RATIO_LIMIT,
+) -> DivergenceVerdict:
+    """Judge whether an analysis is physically possible, given where it started.
+
+    Compares the analysis against the PRIOR -- where the state actually was before
+    the update -- rather than against the observation, because the observation has
+    already been judged by the observation agent and may itself have been rejected
+    and replaced.
+
+    Returns ok=True whenever there is not enough to judge on. Every caller treats a
+    trip as grounds for discarding a correction, so an unjudgeable case has to pass:
+    a guardrail that fires when it cannot see is worse than one that stays quiet.
+
+    Args:
+        analysis_state:  state vector the filter produced this cycle
+        prior_state:     aligned prior the update started from
+        dt_minutes:      length of the interval just forecast (minutes)
+        wind_speed_mph:  mean wind over that interval (mph, 0 = calm)
+        max_rate_m_per_min: hard ceiling on spread regardless of wind
+        area_ratio_limit:   factor, in either direction, treated as divergence
+
+    Returns:
+        A DivergenceVerdict. ok=False means the analysis should not be kept.
+    """
+    new = _state_to_polygon(analysis_state)
+    old = _state_to_polygon(prior_state)
+    if new is None or old is None or new.is_empty or old.is_empty:
+        return DivergenceVerdict(True, "no usable geometry on one side; cannot judge")
+
+    area_ratio = None
+    if old.area > 0 and new.area > 0:
+        area_ratio = float(new.area / old.area)
+
+    centroid_move = centroid_limit = None
+    if dt_minutes > 0:
+        centroid_move = float(new.centroid.distance(old.centroid))
+        centroid_limit = (CENTROID_SLACK * dt_minutes
+                          * spread_ceiling(wind_speed_mph, max_rate_m_per_min))
+
+    if centroid_move is not None and centroid_move > centroid_limit:
+        return DivergenceVerdict(
+            False,
+            (f"analysis centroid moved {centroid_move / 1000:.1f} km in "
+             f"{dt_minutes / 60:.1f} h, beyond the {centroid_limit / 1000:.1f} km a "
+             f"fire could spread at {wind_speed_mph:.1f} mph"),
+            centroid_move, centroid_limit, area_ratio)
+
+    if area_ratio is not None and (area_ratio > area_ratio_limit
+                                   or area_ratio < 1.0 / area_ratio_limit):
+        return DivergenceVerdict(
+            False,
+            (f"analysis area changed by a factor of {area_ratio:.3g}, beyond the "
+             f"{area_ratio_limit:g}x treated as possible in one cycle"),
+            centroid_move, centroid_limit, area_ratio)
+
+    return DivergenceVerdict(True, "analysis within physical bounds",
+                             centroid_move, centroid_limit, area_ratio)

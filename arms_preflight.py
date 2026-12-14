@@ -238,6 +238,58 @@ except Exception as exc:                                        # noqa: BLE001
 
 # --- report ----------------------------------------------------------------
 width = max(len(n) for n, _, _ in checks)
+# ---------------------------------------------------------------------------
+# The weather service actually returns real readings
+#
+# This is the check that was missing. firemap does not raise when it has no RAWS
+# data for a window -- it returns a static fallback, 10 mph from 225 degrees, with
+# used_fallback set. A policy that reads no evidence reports `normal` over it, the
+# retrieval time looks healthy, and the run is indistinguishable from one on real
+# weather until someone reads the decision log. An entire twelve-arm batch was
+# forecast on fabricated wind that way, and none of the arms failed.
+#
+# Thirty seconds here against a day of unusable arms.
+# ---------------------------------------------------------------------------
+try:
+    from datetime import datetime, timedelta
+
+    from orchestrator import replay as _replay
+    from orchestrator.agents import weather as _weather
+
+    _windows = []
+    _stamps = list(getattr(_replay, "OBS_TIMESTAMPS", []))
+    for _i in range(1, min(len(_stamps), 4)):
+        _windows.append((datetime.fromisoformat(str(_stamps[_i - 1])),
+                         datetime.fromisoformat(str(_stamps[_i]))))
+
+    if not _windows:
+        warn("weather windows unknown; service not probed", "no OBS_TIMESTAMPS")
+    else:
+        from orchestrator import adapter as _adapter
+
+        _bad, _detail = [], []
+        for _s, _e in _windows:
+            try:
+                _w = _adapter.fetch_weather(_s, _e, lat=_weather.BORDER2_LAT,
+                                            lon=_weather.BORDER2_LON)
+            except Exception as _exc:                            # noqa: BLE001
+                _bad.append(_s)
+                _detail.append(f"{_s:%m-%d %H:%M}: {type(_exc).__name__}: {_exc}")
+                continue
+            if _weather._is_fallback(_w):
+                _bad.append(_s)
+                _detail.append(f"{_s:%m-%d %H:%M}: static fallback, no RAWS data")
+            else:
+                _n = len([x for x in _w.get("wind_speeds", []) if x is not None])
+                _detail.append(f"{_s:%m-%d %H:%M}: {_n} readings")
+        check("weather service returns real readings for every window",
+              not _bad,
+              "; ".join(_detail) + "  -- arms run on this would be forecast on "
+              "fabricated wind and look healthy doing it")
+except Exception as exc:                                         # noqa: BLE001
+    check("weather service reachable", False, f"{type(exc).__name__}: {exc}")
+
+
 print("Arm pre-flight")
 print("=" * (width + 10))
 for name, ok, detail in checks:

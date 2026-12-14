@@ -405,6 +405,17 @@ def replay(policies: Policies = "fixed",
     # --- steps.csv, in the baseline's schema so the two concatenate ----------
     _write_steps_csv(steps_csv, run_id, final, ensemble_size, resolution_m)
 
+    # --- decisions first, before anything that can fail ---------------------
+    # The decision log is the cheap artefact and the one that does not depend on
+    # scoring, but it used to be written only after score_run returned. A run whose
+    # geometry defeated the scorer therefore lost hours of decisions that were
+    # already complete and already in memory. Flush them here; score_run can then
+    # fail without taking the record of what the agents did down with it.
+    try:
+        metrics.write_decisions(out_dir, final)
+    except Exception as exc:                                     # noqa: BLE001
+        print(f"  ! could not write decisions.csv early: {exc}")
+
     # --- score + write ------------------------------------------------------
     # Accuracy against ground truth, not against what was assimilated.
     scored = metrics.score_run(final, truth_states, analysis_states)

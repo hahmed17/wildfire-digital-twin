@@ -3,7 +3,7 @@ Run the Fixed vs Rule experiment arms for Border 2.
 
     # from the repo root, after the baseline finishes (it holds all 12 workers)
     python -m orchestrator.run_arms --smoke          # ~1 h, proves the fault path too
-    python -m orchestrator.run_arms                  # the 12 arms, ~47 h
+    python -m orchestrator.run_arms                  # the 17 arms, ~52 h
     python -m orchestrator.run_arms --table          # just reprint the results table
 
 Design
@@ -67,15 +67,20 @@ FAULT_SCENARIOS = [s for s in SCENARIOS if s != "clean"]
 # demonstrates true positives, and "does it cry wolf?" is the first thing a reader
 # will ask. Two extra runs, ~4 h. Drop them with --no-clean-control if the budget
 # is tight; the N=300 clean arms cover the same ground at a different N.
-# The language-model policy is implemented and was exercised in the four-member
-# pilot, where it selected inflate_and_assimilate at all three cycles and the
-# filter diverged: the analysis ended 340 km from truth with an area three orders
-# of magnitude too large, and no guardrail caught it. Repeatedly inflating a
-# rank-deficient covariance has nothing to pull it back. Evaluating it properly
-# needs a divergence invariant first, so it is left out of the arms rather than
-# spending nine and a half hours collecting unusable numbers. Add "llm" back once
-# that invariant exists.
-DECISION_POLICIES = ("fixed", "rule")
+# The language-model policy was left out of the arms until there was a divergence
+# invariant to contain it. In the four-member pilot it selected
+# inflate_and_assimilate at all three cycles and the filter diverged -- the
+# analysis ended 340 km from truth with an area three orders of magnitude too
+# large, and no guardrail caught it, because the three invariants constrain how an
+# OBSERVATION is used and none of them looks at what the filter produces.
+# checks.analysis_diverged now does: steps.apply_assimilation measures every
+# analysis against the prior it started from and falls back to the forecast mean
+# when the centroid outruns the wind-scaled spread ceiling or the area moves by two
+# orders of magnitude. That makes an LLM arm bounded rather than unusable, so the
+# policy is back in the decision group -- which is where it belongs, since what is
+# interesting about it is how it judges degraded observations, not what it does on
+# a clean stream.
+DECISION_POLICIES = ("fixed", "rule", "llm")
 
 # The accuracy group deliberately stays at two policies. On the clean scenario at
 # full ensemble size every policy should accept every observation and apply the

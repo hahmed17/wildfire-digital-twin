@@ -14,6 +14,7 @@ stack. `seed_state` writes the initial state file the first forecast reads.
 from __future__ import annotations
 
 import time
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -291,13 +292,7 @@ def apply_assimilation(state: TwinState, n_vertex: int = 20,
                                             vertex_count=n_vertex)
 
     if action == "skip":
-        # No correction: the analysis is the forecast mean over the valid members.
-        Z = data["zkphat_ensemble"]
-        zero = set(np.asarray(data["zero_samples"], dtype=int).tolist())
-        keep = [i for i in range(Z.shape[1]) if i not in zero]
-        Z_valid = Z[:, keep] if keep else Z
-        analysis = Z_valid.mean(axis=1, keepdims=True)
-        new_cov_X = np.cov(Z_valid) if Z_valid.shape[1] > 1 else prior_cov_X
+        analysis, new_cov_X = _forecast_mean(data, prior_cov_X)
 
     elif action == "reinitialize_from_obs":
         analysis = np.asarray(obs_vec).reshape(n_states, 1)
@@ -321,6 +316,18 @@ def apply_assimilation(state: TwinState, n_vertex: int = 20,
             prior_cov_X=prior_cov_X, vsize_m=verdict.vsize_m,
             wsize_m=verdict.wsize_m, inflation=verdict.inflation,
             n_vertex=n_vertex, rng=rng)
+
+    # Guardrail: the analysis itself has to be physically possible. The other three
+    # invariants constrain how an observation is used and none of them looks at what
+    # comes out, so a policy can choose a defensible action every cycle and still
+    # drive the state somewhere impossible. Falling back to the forecast mean is the
+    # recovery that breaks that loop: the divergence comes from the correction, so
+    # the forecast is the part still worth keeping. `skip` already IS the forecast
+    # mean, so there is nothing to fall back to -- that case is recorded, not undone.
+    divergence = _divergence_check(state, data, analysis, prior_state)
+    diverged = not divergence.ok
+    if diverged and action != "skip":
+        analysis, new_cov_X = _forecast_mean(data, prior_cov_X)
 
     adapter.save_state(state["state_path"], analysis, new_cov_X, rng)
 
@@ -348,7 +355,56 @@ def apply_assimilation(state: TwinState, n_vertex: int = 20,
             "vsize_m": verdict.vsize_m, "wsize_m": verdict.wsize_m,
             "inflation": verdict.inflation,
             "analysis_area_m2": _area_of(analysis),
-            "observed_area_m2": _area_of(obs_vec)}
+            "observed_area_m2": _area_of(obs_vec),
+            "divergence_guardrail": diverged,
+            "divergence_action": ("fell back to the forecast mean"
+                                  if diverged and action != "skip"
+                                  else "recorded only" if diverged else None),
+            "divergence": divergence.as_dict()}
+
+
+def _forecast_mean(data, prior_cov_X):
+    """The forecast mean over the members that returned a perimeter, and its spread.
+
+    What `skip` produces, and what the divergence guardrail falls back to.
+    """
+    Z = data["zkphat_ensemble"]
+    zero = set(np.asarray(data["zero_samples"], dtype=int).tolist())
+    keep = [i for i in range(Z.shape[1]) if i not in zero]
+    Z_valid = Z[:, keep] if keep else Z
+    return (Z_valid.mean(axis=1, keepdims=True),
+            np.cov(Z_valid) if Z_valid.shape[1] > 1 else prior_cov_X)
+
+
+def _divergence_check(state: TwinState, data, analysis, prior_state):
+    """Run the divergence invariant over this cycle's analysis.
+
+    Pulls the two things the check needs from what the cycle already has: the
+    interval just forecast, from the gap between the last analysis and this
+    observation, and the mean wind, from the winds the ensemble actually drew.
+    Any failure to assemble them returns a passing verdict rather than raising --
+    the guardrail must never be the reason a run dies.
+    """
+    from orchestrator import checks
+
+    try:
+        dt_minutes = 0.0
+        current = state.get("current")
+        prev_iso = (state.get("cache") or {}).get("analysis_time")
+        if current is not None and prev_iso:
+            dt_minutes = max(
+                0.0,
+                (current.obs_time - datetime.fromisoformat(prev_iso)).total_seconds() / 60.0)
+
+        wind_mph = 0.0
+        if "wind_speeds" in getattr(data, "files", []):
+            speeds, _ = checks.finite_readings(np.asarray(data["wind_speeds"]).ravel().tolist())
+            if speeds:
+                wind_mph = checks.mean_speed(speeds)
+
+        return checks.analysis_diverged(analysis, prior_state, dt_minutes, wind_mph)
+    except Exception as exc:                                     # noqa: BLE001
+        return checks.DivergenceVerdict(True, f"check could not run ({exc})")
 
 
 def _plan_from_npz(data) -> ForecastPlan:

@@ -292,16 +292,36 @@ def write_run_metrics(out_dir: str | Path, scored: dict[str, Any],
     paths["metrics"] = mpath
 
     if final_state is not None:
-        rows = decision_rows(final_state.get("log", []))
-        if rows:
-            dpath = out_dir / "decisions.csv"
-            with open(dpath, "w", newline="") as f:
-                w = csv.DictWriter(f, fieldnames=list(rows[0]))
-                w.writeheader()
-                w.writerows(rows)
+        dpath = write_decisions(out_dir, final_state)
+        if dpath is not None:
             paths["decisions"] = dpath
 
     return paths
+
+
+def write_decisions(out_dir: str | Path, final_state: dict | None) -> Path | None:
+    """Write decisions.csv from a finished run's log. Returns the path, or None.
+
+    Separate from write_run_metrics so it can be called the moment the pipeline
+    returns, before scoring. The decisions are complete at that point and do not
+    depend on anything scoring computes, so there is no reason for them to share
+    its fate. Writing twice is harmless: the second call rewrites the same rows.
+    """
+    import csv
+
+    if final_state is None:
+        return None
+    rows = decision_rows(final_state.get("log", []))
+    if not rows:
+        return None
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    dpath = out_dir / "decisions.csv"
+    with open(dpath, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+    return dpath
 
 
 # ---------------------------------------------------------------------------
