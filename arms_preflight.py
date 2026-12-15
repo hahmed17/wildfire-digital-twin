@@ -214,10 +214,18 @@ if llm_in_use:
               "run_arms.DECISION_POLICIES")
 
 # --- 6. tmp is clear and the disk has room ---------------------------------
-tmp = Path(config.SRC_DIR) / "tmp"
-n_tmp = sum(1 for _ in tmp.rglob("*")) if tmp.exists() else 0
-check("src/tmp is clear before starting", n_tmp < 100,
-      f"{n_tmp:,} files left over; clear with: find src/tmp -mindepth 1 -delete")
+# The directory FARSITE will actually use (WDT_FARSITE_TMP, else src/tmp).
+import farsite as _farsite                                       # noqa: E402
+tmp = Path(_farsite.FARSITE_TMP_DIR)
+n_tmp = (sum(1 for p in tmp.rglob("*") if "lcp_cache" not in p.parts)
+         if tmp.exists() else 0)
+check(f"FARSITE scratch ({tmp}) is clear before starting", n_tmp < 100,
+      f"{n_tmp:,} files left over; clear with: find {tmp} -mindepth 1 "
+      "-not -path '*/lcp_cache*' -delete")
+on_shared = str(tmp.resolve()).startswith(str(Path.home().resolve() / "work"))
+check("FARSITE scratch is not on the shared ~/work volume", not on_shared,
+      f"{tmp} is under ~/work (CephFS), where 12 workers stalled on the metadata "
+      "server; set WDT_FARSITE_TMP=/tmp/farsite_wdt and rerun")
 
 # With the sub-step cleanup in place the arms need very little: each N=300 arm
 # writes about 1 MB of ensembles and logs, each N=48 arm about 150 KB, and peak
@@ -325,6 +333,6 @@ if failed:
     sys.exit(1)
 
 print(f"\nAll {len(checks)} checks passed.")
-print(f"Free disk: {free_gb:.1f} GB   src/tmp: {n_tmp} files")
+print(f"Free disk: {free_gb:.1f} GB   FARSITE scratch {tmp}: {n_tmp} files")
 print("\nNext:  python -m orchestrator.run_arms --smoke     (~0.5 h)")
 print("then:  python -m orchestrator.run_arms              (resumable)")

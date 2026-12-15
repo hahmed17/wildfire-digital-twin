@@ -38,7 +38,15 @@ from shapely import make_valid
 _DIR               = Path(__file__).parent
 FARSITE_EXECUTABLE = _DIR / "TestFARSITE"
 NO_BARRIER_PATH    = _DIR / "NoBarrier" / "NoBarrier.shp"
-FARSITE_TMP_DIR    = _DIR / "tmp"
+# Scratch directory for every FARSITE run's config, ignition, run and output files.
+# Each 30-minute sub-step writes and deletes a handful of them, so with 12 workers
+# this directory sees constant small-file churn. On a network volume (~/work is
+# CephFS) that churn can stall every worker on the metadata server. Point it at
+# local disk with, e.g.
+#     export WDT_FARSITE_TMP=/tmp/farsite_wdt
+# Read once, at import: set it before anything imports farsite (in a notebook,
+# in the first cell, before `import enkf`).
+FARSITE_TMP_DIR    = Path(os.environ.get("WDT_FARSITE_TMP") or (_DIR / "tmp"))
 
 # ============================================================================
 # CONSTANTS  (from config.py — the single source of truth)
@@ -208,6 +216,34 @@ class Run_File:
 # FARSITE SIMULATION WRAPPER
 # ============================================================================
 
+def _local_lcp(lcppath):
+    """A copy of the landscape file inside the scratch directory, made once.
+
+    Every FARSITE sub-step reads the whole landscape. When the scratch directory
+    has been moved off the shared volume (WDT_FARSITE_TMP), reading the .lcp from
+    ~/work on every sub-step would keep the network-volume traffic the move was
+    meant to remove. The copy is keyed by size and modification time, so editing
+    the source landscape produces a new copy, and it is written under a temporary
+    name and renamed into place, so concurrent workers never read a partial file.
+    Returns the original path if no scratch override is set or copying fails.
+    """
+    if not lcppath or not os.environ.get("WDT_FARSITE_TMP"):
+        return lcppath
+    try:
+        src = Path(lcppath)
+        st = src.stat()
+        cache = Path(FARSITE_TMP_DIR) / "lcp_cache"
+        cache.mkdir(parents=True, exist_ok=True)
+        dest = cache / f"{src.stem}_{st.st_size}_{int(st.st_mtime)}{src.suffix}"
+        if not dest.exists():
+            part = cache / f".{dest.name}.{uuid.uuid4().hex}.part"
+            shutil.copy2(src, part)
+            os.replace(part, dest)
+        return str(dest)
+    except OSError:
+        return lcppath
+
+
 class Farsite:
     """Wrapper for a single FARSITE simulation run."""
 
@@ -223,7 +259,7 @@ class Farsite:
         self.tmpfolder = str(FARSITE_TMP_DIR)
         Path(self.tmpfolder).mkdir(parents=True, exist_ok=True)
 
-        self.lcppath = lcppath
+        self.lcppath = _local_lcp(lcppath)
 
         # Parse start time
         if isinstance(start_time, datetime.datetime):
