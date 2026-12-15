@@ -289,12 +289,19 @@ class Farsite:
         if len(gdf) == 0:
             return None
 
-        # Take the largest polygon over ALL features, not feature 0. The file can
-        # hold more than one record -- a perimeter per FARSITE timestep, and spot
-        # fires when spotting is on -- and feature 0 is the earliest or an arbitrary
-        # one. `Polygon(geom.coords)` also raised on a MultiLineString, which turned
-        # a successful run into a "failed" member. The fire only grows within a
-        # sub-step, so the largest polygon is the final main-fire perimeter.
+        # 1. Keep only the perimeters written at the END of the run. FARSITE also
+        #    writes one at every clock-aligned timestep it crosses, so a 30-minute
+        #    sub-step starting at hh:22 crosses hh:30 and writes two perimeters, the
+        #    first a few percent smaller. The old parser took feature 0 -- that
+        #    intermediate perimeter -- on every other sub-step, and the lost growth
+        #    compounded: on Border 2 cycle 1, about 3.4x the observed area instead
+        #    of about 6.8x (E0' spot_only vs new; tools/inspect_farsite_output.py).
+        if "Elapsed_Mi" in gdf.columns and gdf["Elapsed_Mi"].notna().any():
+            gdf = gdf[gdf["Elapsed_Mi"] == gdf["Elapsed_Mi"].max()]
+
+        # 2. Of those, the largest polygon is the main fire (spot fires, when
+        #    spotting is on, are separate, smaller features).
+        from shapely.geometry import MultiPolygon
         from shapely.ops import polygonize, unary_union
         polys = []
         for geom in gdf.geometry:
@@ -302,9 +309,21 @@ class Farsite:
                 continue
             if geom.geom_type in ("Polygon", "MultiPolygon"):
                 polys.extend(getattr(geom, "geoms", [geom]))
-            else:
-                polys.extend(polygonize(unary_union(geom)))
-        polys = [p for p in polys if p.area > 0]
+                continue
+            faces = list(polygonize(unary_union(geom)))
+            if not faces:
+                # 3. An open line: the fire reached the edge of the landscape and
+                #    FARSITE cut the perimeter there. Close it, as the old parser's
+                #    Polygon(coords) did, instead of reporting a failed member.
+                for part in getattr(geom, "geoms", [geom]):
+                    if len(part.coords) < 3:
+                        continue
+                    p = Polygon(part.coords)
+                    if not p.is_valid:
+                        p = p.buffer(0)
+                    faces.extend(p.geoms if isinstance(p, MultiPolygon) else [p])
+            polys.extend(faces)
+        polys = [p for p in polys if not p.is_empty and p.area > 0]
         if not polys:
             return None
         return max(polys, key=lambda p: p.area)
