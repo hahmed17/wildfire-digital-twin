@@ -105,6 +105,35 @@ ACCURACY_ARMS = [(f"{p}/clean@300", p, "clean", 300, SEED) for p in ACCURACY_POL
 # the synthesis path and member failure, so it bounds the others rather than
 # understating them.
 VARIANCE_SEEDS = (2345, 3456)
+
+# --- Reruns for the revised URGE-CC paper (fixed code, corrected forward model) --
+# With spotting off and the scratch directory on local disk, an N=300 replay of
+# all three cycles takes roughly 1.5-2 h instead of ~12-15 h, so every experiment
+# can run at full ensemble size. Ordered by what the paper needs first:
+#   E1  fixed/clean at three seeds -- the equivalence check against the baseline
+#       notebook (run separately at the same seeds) and the run-to-run floor that
+#       every other comparison is measured against;
+#   E4  clean controls for the rule and language-model policies, then every
+#       policy against every fault, at full size, so the paper can report
+#       detection AND accuracy against truth instead of path coverage;
+#   E5  the four-member language-model pilot again, to see whether the 340 km
+#       divergence survives the inflation and innovation fixes.
+# Written to their own output root (Border_2_Revision): _already_done matches on
+# policy/scenario/N/seed, so in the old root the buggy-code fixed_clean run would
+# count as done and the rerun would be skipped.
+REVISION_SEEDS = (1234, 2345, 3456)
+REVISION_ROOT = replay.OUTPUT_ROOT.parent / "Border_2_Revision"
+REVISION_ARMS = (
+    [(f"fixed/clean@300 seed{sd}", "fixed", "clean", 300, sd) for sd in REVISION_SEEDS]
+    + [(f"{p}/clean@300", p, "clean", 300, SEED) for p in ("rule", "llm")]
+    + [(f"{p}/{s}@300", p, s, 300, SEED)
+       for s in FAULT_SCENARIOS for p in ("fixed", "rule", "llm")]
+    + [("llm/clean@4 (E5 pilot)", "llm", "clean", 4, SEED)]
+)
+
+# Hours per arm for the estimate printed before a run. Measured on the corrected
+# forward model (E0', cycle 1, N=48: 304 s) and scaled by rounds and interval.
+HOURS_PER_ARM = {4: 0.1, 48: 0.3, 300: 2.0}
 VARIANCE_ARMS = [(f"rule/shifted_obs@seed{sd}", "rule", "shifted_obs", 48, sd)
                  for sd in VARIANCE_SEEDS]
 
@@ -186,10 +215,15 @@ def main(argv=None) -> int:
                     help="the replicate arms only")
     ap.add_argument("--no-llm", action="store_true",
                     help="skip the LLM arms without the deferral notice")
-    ap.add_argument("--output-root", default=str(replay.OUTPUT_ROOT))
+    ap.add_argument("--revision", action="store_true",
+                    help=f"the {len(REVISION_ARMS)} arms for the revised URGE-CC paper "
+                         "(all N=300, plus the N=4 LLM pilot), written to "
+                         "outputs/Border_2_Revision unless --output-root is given")
+    ap.add_argument("--output-root", default=None)
     args = ap.parse_args(argv)
 
-    out_root = Path(args.output_root)
+    out_root = Path(args.output_root or (REVISION_ROOT if args.revision
+                                         else replay.OUTPUT_ROOT))
     out_root.mkdir(parents=True, exist_ok=True)
 
     # The LLM arms need a key that may not be in hand yet. Rather than failing on
@@ -199,7 +233,7 @@ def main(argv=None) -> int:
     # and re-running executes only the arms that are missing. It is announced
     # loudly on purpose: a quietly shortened experiment is worse than a failed one.
     deferred: list[tuple] = []
-    if any(a[1] == "llm" for a in (DECISION_ARMS + ACCURACY_ARMS)):
+    if any(a[1] == "llm" for a in (DECISION_ARMS + ACCURACY_ARMS + REVISION_ARMS)):
         import os
         if not os.environ.get("NRP_LLM_API_KEY"):
             # Both files, in the same order llm.py uses. Loading only .env here
@@ -227,7 +261,9 @@ def main(argv=None) -> int:
 
     decision = (DECISION_ARMS_NO_CONTROL if args.no_clean_control
                 else DECISION_ARMS)
-    if args.smoke:
+    if args.revision:
+        arms = REVISION_ARMS
+    elif args.smoke:
         # rule/shifted_obs is the one cheap arm worth an hour: it is the only
         # configuration that exercises the rule policy's rejection branch, the
         # materialised fault file, the never-skip-without-state guardrail and the
@@ -259,8 +295,7 @@ def main(argv=None) -> int:
             print(f"deferred {len(deferred)} LLM arm(s): "
                   f"{', '.join(a[0] for a in deferred)}\n")
 
-    est = sum(1.9 if n == 48 else 11.9 if n == 300 else 0.5
-              for _, _, _, n, _ in arms)
+    est = sum(HOURS_PER_ARM.get(n, 2.0) for _, _, _, n, _ in arms)
     print(f"{len(arms)} arm(s), roughly {est:.0f} h if none are already complete")
     print(f"output root: {out_root}\n")
 
@@ -274,9 +309,10 @@ def main(argv=None) -> int:
             print(flush=True)
 
     # Pick up every completed run, including ones from earlier invocations.
-    for label, policies, scenario, n, sd in (decision + ACCURACY_ARMS
-                                             + (VARIANCE_ARMS if args.variance
-                                                or args.variance_only else [])):
+    for label, policies, scenario, n, sd in (
+            REVISION_ARMS if args.revision else
+            (decision + ACCURACY_ARMS
+             + (VARIANCE_ARMS if args.variance or args.variance_only else []))):
         if label in scored:
             continue
         done = _already_done(out_root, policies, scenario, n, sd)
