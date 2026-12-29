@@ -387,11 +387,24 @@ class TestFaultsAreDetectable:
         fixed = run(tmp_path, "fixed", "weather_failure")
         rule = run(tmp_path, "rule", "weather_failure")
         wx = lambda r: r.scored["behaviour"]["decisions_per_node"].get("weather", {})
-        assert wx(fixed).get("fallback_weather", 0) == 3
-        assert wx(rule).get("fallback_weather", 0) == 3
+        # The service is down for the fault cycle only, so one fallback per run
+        assert wx(fixed).get("fallback_weather", 0) == 1
+        assert wx(rule).get("fallback_weather", 0) == 1
         # FixedPolicy says "normal" and is overridden; RulePolicy already says so
-        assert fixed.scored["behaviour"]["guardrail_overrides"] == 3
+        assert fixed.scored["behaviour"]["guardrail_overrides"] == 1
         assert rule.scored["behaviour"]["guardrail_overrides"] == 0
+
+    def test_weather_failure_breaks_only_the_fault_cycle(
+            self, tmp_path, stubbed, perimeters_available):
+        """Cycles 1 and 3 must get the real weather; only cycle 2 falls back.
+        Breaking every cycle put the whole run on the static 10 mph / 225 deg
+        fallback, which is a different (and far slower) experiment."""
+        import pandas as pd
+        r = run(tmp_path, "fixed", "weather_failure")
+        d = pd.read_csv(r.out_dir / "decisions.csv")
+        wx = d[d.node == "weather"].reset_index(drop=True)
+        assert len(wx) == 3
+        assert list(wx.action == "fallback_weather") == [False, True, False]
 
 
 class TestScoringAgainstGroundTruth:

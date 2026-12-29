@@ -25,6 +25,8 @@ re-run as often as needed without putting `outputs/Border_2_Real/` at risk.
 """
 from __future__ import annotations
 
+import re
+
 import json
 import uuid
 from dataclasses import dataclass, field
@@ -80,7 +82,7 @@ OUTPUT_ROOT = config.OUTPUT_DIR / "Border_2_Orchestrator"
 
 Scenario = Literal["clean", "shifted_obs", "stale_obs", "mislabeled_obs",
                    "wind_shift", "weather_failure"]
-Policies = Literal["fixed", "rule", "llm"]
+Policies = str   # "fixed" | "rule" | "llm" | "fixed-infl<factor>"
 
 # Which cycle carries the fault. Cycle 2 of 3, so there is an established state
 # before it (the first-observation guardrail would otherwise force acceptance) and
@@ -141,7 +143,7 @@ def build_events(scenario: Scenario = "clean",
       stale_obs        cycle 2's observation arrives 10 h late
       mislabeled_obs   cycle 2 carries an earlier perimeter, so the fire looks static
       wind_shift       unchanged; the label marks the Santa Ana interval already in the data
-      weather_failure  unchanged; replay() breaks the weather service instead
+      weather_failure  unchanged; replay() breaks the weather service for cycle 2 only
 
     Geometry faults are written as separate GeoJSON files under `inject_dir`
     (replay passes the run directory), so the source file is untouched and the
@@ -201,6 +203,40 @@ def build_events(scenario: Scenario = "clean",
 # Policy registry
 # ---------------------------------------------------------------------------
 
+# A fixed-inflation control: "fixed-infl1.4" is FixedPolicy everywhere except that
+# the assimilation step always inflates by 1.4. Named in the policy string, so the
+# run directory, config.json and _already_done all tell the controls apart from
+# plain "fixed" without any other change.
+_FIXED_INFL = re.compile(r"^fixed-infl(\d+(?:\.\d+)?)$")
+
+
+def policy_family(policies: str):
+    """(observation, weather, assimilation) policies for a policy-family name."""
+    from orchestrator.agents import assimilation as A
+    from orchestrator.agents import observation as O
+    from orchestrator.agents import weather as W
+
+    if policies == "fixed":
+        return O.FixedPolicy(), W.FixedPolicy(), A.FixedPolicy()
+    if policies == "rule":
+        return O.RulePolicy(), W.RulePolicy(), A.RulePolicy()
+    if policies == "llm":
+        # All three agents use the LLM (one shared model, fixed for every run:
+        # orchestrator/llm.py).
+        from orchestrator.llm import get_llm
+        llm = get_llm()
+        return O.LLMPolicy(llm), W.LLMPolicy(llm), A.LLMPolicy(llm)
+    m = _FIXED_INFL.match(policies)
+    if m:
+        factor = float(m.group(1))
+        if not 1.0 <= factor <= 3.0:     # AssimilationDecision.inflation's bounds
+            raise ValueError(f"inflation {factor} outside [1, 3] in {policies!r}")
+        return (O.FixedPolicy(), W.FixedPolicy(),
+                A.FixedInflatePolicy(inflation=factor))
+    raise ValueError(f"unknown policies {policies!r}; expected 'fixed', 'rule', "
+                     "'llm' or 'fixed-infl<factor>'")
+
+
 def make_nodes(policies: Policies, run_dir: Path, lcp_path: str | Path,
                members_csv: Path, run_id: str,
                hotspot_path: str | None = HOTSPOT_FILE,
@@ -215,18 +251,7 @@ def make_nodes(policies: Policies, run_dir: Path, lcp_path: str | Path,
     from orchestrator.agents import observation as O
     from orchestrator.agents import weather as W
 
-    if policies == "fixed":
-        obs_p, wx_p, as_p = O.FixedPolicy(), W.FixedPolicy(), A.FixedPolicy()
-    elif policies == "rule":
-        obs_p, wx_p, as_p = O.RulePolicy(), W.RulePolicy(), A.RulePolicy()
-    elif policies == "llm":
-        # All three agents use the LLM (one shared model, fixed for every run:
-        # orchestrator/llm.py).
-        from orchestrator.llm import get_llm
-        llm = get_llm()
-        obs_p, wx_p, as_p = O.LLMPolicy(llm), W.LLMPolicy(llm), A.LLMPolicy(llm)
-    else:
-        raise ValueError(f"unknown policies {policies!r}; expected 'fixed', 'rule' or 'llm'")
+    obs_p, wx_p, as_p = policy_family(policies)
 
     nodes = {
         "receive": steps.receive,
@@ -323,10 +348,23 @@ def replay(policies: Policies = "fixed",
                      cov_scale=INITIAL_COV_SCALE, seed=seed)
 
     # --- a broken weather service, for the weather_failure scenario ----------
+    # Down for the fault cycle only, like the observation faults: the cycles before
+    # and after get the real weather, so cycle 3 shows recovery. Breaking it for the
+    # whole run put every cycle on the static fallback (10 mph from 225 deg), which
+    # grew the simulated fire far past the real one; FARSITE sub-steps then ran into
+    # the 20-minute limit and about half the members failed.
     weather_fetch = None
     if scenario == "weather_failure":
+        fault_end = OBS_TIMESTAMPS[FAULT_CYCLE]
+
         def weather_fetch(start, end):          # noqa: ANN001
-            raise ConnectionError("weather_failure scenario: service unavailable")
+            if end == fault_end:
+                raise ConnectionError(
+                    f"weather_failure scenario: service unavailable for cycle {FAULT_CYCLE}")
+            from orchestrator import adapter
+            from orchestrator.agents import weather as W
+            return adapter.fetch_weather(start, end,
+                                         lat=W.BORDER2_LAT, lon=W.BORDER2_LON)
 
     nodes = make_nodes(policies, out_dir, lcp_path, members_csv, run_id,
                        hotspot_path=hotspot_path, weather_fetch=weather_fetch)

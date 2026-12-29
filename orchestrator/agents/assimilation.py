@@ -164,6 +164,32 @@ class FixedPolicy(AssimilationPolicy):
         )
 
 
+@dataclass
+class FixedInflatePolicy(AssimilationPolicy):
+    """FixedPolicy plus a constant inflation factor applied at every cycle.
+
+    A control, not a candidate policy. On Border 2 the rule and language-model
+    policies inflate at every clean cycle, because FARSITE over-predicts spread and
+    the normalized innovation sits near -2.5 to -3.4 throughout. Their accuracy gain
+    over FixedPolicy could therefore come from inflation itself rather than from
+    deciding when to inflate. This arm separates the two: it inflates by the same
+    factor every cycle with no decision at all, so any remaining gap is the
+    agents' judgement.
+    """
+    inflation: float = 1.4
+
+    def decide(self, state: TwinState, signals: Signals) -> AssimilationDecision:
+        return AssimilationDecision(
+            action="inflate_and_assimilate",
+            vsize_m=BASELINE["vsize_m"],
+            wsize_m=BASELINE["wsize_m"],
+            inflation=self.inflation,
+            reason=(f"FixedInflatePolicy: inflate x{self.inflation:g} every cycle, "
+                    f"baseline noise (vsize={BASELINE['vsize_m']:.0f}, "
+                    f"wsize={BASELINE['wsize_m']:.0f}); control arm, no decision."),
+        )
+
+
 # ---------------------------------------------------------------------------
 # RulePolicy — pick among the four actions
 # ---------------------------------------------------------------------------

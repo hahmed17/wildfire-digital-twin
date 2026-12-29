@@ -483,6 +483,17 @@ def agrees_with_firms(
 # § wind_shift  (forecast-independent)
 # ---------------------------------------------------------------------------
 
+def _is_static_fallback(weather: dict | None) -> bool:
+    """True if a weather window is firemap's static fallback, not real readings.
+    Same test as agents.weather._is_fallback, kept here so checks has no agent import."""
+    if not weather:
+        return False
+    if weather.get("used_fallback") is not None:
+        return bool(weather["used_fallback"])
+    return (list(weather.get("wind_speeds", [])) == [10.0]
+            and list(weather.get("wind_directions", [])) == [225.0])
+
+
 def wind_shift(
     weather_prev: dict | None,
     weather_now: dict,
@@ -507,6 +518,12 @@ def wind_shift(
     """
     if weather_prev is None:
         return False   # no previous window to compare
+
+    # The static fallback (10 mph from 225 deg) is not a reading, so a jump to or
+    # from it is not a wind shift. Without this, one cycle on the fallback reads as
+    # a sharp shift twice: going onto it, and coming off it the cycle after.
+    if _is_static_fallback(weather_prev) or _is_static_fallback(weather_now):
+        return False
 
     # mean_speed / mean_direction_deg skip missing readings; a real RAWS window
     # often has gaps, and np.mean over them raises.

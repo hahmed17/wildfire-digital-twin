@@ -129,6 +129,13 @@ REVISION_ARMS = (
     + [(f"{p}/{s}@300", p, s, 300, SEED)
        for s in FAULT_SCENARIOS for p in ("fixed", "rule", "llm")]
     + [("llm/clean@4 (E5 pilot)", "llm", "clean", 4, SEED)]
+    # Inflation controls, queued last. The rule and LLM policies inflated at every
+    # clean cycle (innovation -2.5 to -3.4: FARSITE over-predicts spread), so their
+    # gain over fixed/clean could be inflation itself rather than deciding when to
+    # inflate. These inflate by the rule policy's factor and by the LLM's usual
+    # one at every cycle, with no decision, at the rule/LLM arms' seed.
+    + [(f"fixed-infl{f}/clean@300", f"fixed-infl{f}", "clean", 300, SEED)
+       for f in ("1.4", "2.0")]
 )
 
 # Hours per arm for the estimate printed before a run. Measured on the corrected
