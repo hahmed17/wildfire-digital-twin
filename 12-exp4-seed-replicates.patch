@@ -1,0 +1,80 @@
+diff --git a/orchestrator/run_arms.py b/orchestrator/run_arms.py
+index 8b6d0ac..67ef4a0 100755
+--- a/orchestrator/run_arms.py
++++ b/orchestrator/run_arms.py
+@@ -136,6 +136,15 @@ REVISION_ARMS = (
+     # one at every cycle, with no decision, at the rule/LLM arms' seed.
+     + [(f"fixed-infl{f}/clean@300", f"fixed-infl{f}", "clean", 300, SEED)
+        for f in ("1.4", "2.0")]
++    # Seed replicates for Experiment 4. Every fault arm above is one seed, while
++    # fixed/clean's cycle-2 IoU already spans 0.55-0.75 across REVISION_SEEDS, so
++    # the fault-cost gap (about -0.15 under rule against -0.33 under fixed for a
++    # shifted perimeter) needs a spread of its own. rule/clean is each seed's
++    # reference for the rule arm; fixed/clean at these seeds is already above.
++    + [(f"{p}/{s}@300 seed{sd}", p, s, 300, sd)
++       for sd in REVISION_SEEDS if sd != SEED
++       for p, s in (("rule", "clean"), ("rule", "shifted_obs"),
++                    ("fixed", "shifted_obs"))]
+ )
+ 
+ # Hours per arm for the estimate printed before a run. Measured on the corrected
+diff --git a/orchestrator/test_inflation_controls.py b/orchestrator/test_inflation_controls.py
+index a94bed9..8c3e765 100644
+--- a/orchestrator/test_inflation_controls.py
++++ b/orchestrator/test_inflation_controls.py
+@@ -42,14 +42,14 @@ def test_policy_family_rejects_bad_names(bad):
+         replay.policy_family(bad)
+ 
+ 
+-def test_revision_set_queues_both_controls_last_at_the_shared_seed():
+-    tail = run_arms.REVISION_ARMS[-2:]
++def test_revision_set_queues_both_controls_after_the_original_18_at_the_shared_seed():
++    # Positions 18-19: the Experiment 4 seed replicates are appended after them.
++    tail = run_arms.REVISION_ARMS[18:20]
+     assert [a[1] for a in tail] == ["fixed-infl1.4", "fixed-infl2.0"]
+     for _, _, scenario, n, seed in tail:
+         assert (scenario, n, seed) == ("clean", 300, run_arms.SEED)
+     # The original 18 arms are unchanged and still come first.
+-    assert len(run_arms.REVISION_ARMS) == 20
+-    assert run_arms.REVISION_ARMS[-3][0] == "llm/clean@4 (E5 pilot)"
++    assert run_arms.REVISION_ARMS[17][0] == "llm/clean@4 (E5 pilot)"
+ 
+ 
+ def test_already_done_does_not_mistake_fixed_clean_for_a_control(tmp_path):
+diff --git a/orchestrator/test_seed_replicates.py b/orchestrator/test_seed_replicates.py
+new file mode 100644
+index 0000000..2268480
+--- /dev/null
++++ b/orchestrator/test_seed_replicates.py
+@@ -0,0 +1,31 @@
++"""The Experiment 4 seed replicates are queued, once each, after the 20 revision arms."""
++from orchestrator import run_arms
++
++
++def _keys(arms):
++    return [(p, s, n, sd) for _, p, s, n, sd in arms]
++
++
++def test_six_seed_replicates_follow_the_original_twenty():
++    arms = run_arms.REVISION_ARMS
++    assert len(arms) == 26
++    tail = arms[20:]
++    assert {(p, s, sd) for _, p, s, _, sd in tail} == {
++        (p, s, sd) for sd in (2345, 3456)
++        for p, s in (("rule", "clean"), ("rule", "shifted_obs"), ("fixed", "shifted_obs"))}
++    assert all(n == 300 for _, _, _, n, _ in tail)
++
++
++def test_no_arm_is_queued_twice():
++    keys = _keys(run_arms.REVISION_ARMS)
++    assert len(keys) == len(set(keys))
++    labels = [a[0] for a in run_arms.REVISION_ARMS]
++    assert len(labels) == len(set(labels))
++
++
++def test_the_first_twenty_are_unchanged():
++    # _already_done skips these on relaunch, so they must keep their keys
++    first = _keys(run_arms.REVISION_ARMS[:20])
++    assert ("fixed", "clean", 300, 2345) in first
++    assert ("llm", "clean", 4, run_arms.SEED) in first
++    assert ("fixed-infl2.0", "clean", 300, run_arms.SEED) in first

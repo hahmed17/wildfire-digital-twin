@@ -1,0 +1,136 @@
+diff --git a/orchestrator/checks.py b/orchestrator/checks.py
+index 7671365..c4788bc 100755
+--- a/orchestrator/checks.py
++++ b/orchestrator/checks.py
+@@ -483,6 +483,17 @@ def agrees_with_firms(
+ # § wind_shift  (forecast-independent)
+ # ---------------------------------------------------------------------------
+ 
++def _is_static_fallback(weather: dict | None) -> bool:
++    """True if a weather window is firemap's static fallback, not real readings.
++    Same test as agents.weather._is_fallback, kept here so checks has no agent import."""
++    if not weather:
++        return False
++    if weather.get("used_fallback") is not None:
++        return bool(weather["used_fallback"])
++    return (list(weather.get("wind_speeds", [])) == [10.0]
++            and list(weather.get("wind_directions", [])) == [225.0])
++
++
+ def wind_shift(
+     weather_prev: dict | None,
+     weather_now: dict,
+@@ -508,6 +519,12 @@ def wind_shift(
+     if weather_prev is None:
+         return False   # no previous window to compare
+ 
++    # The static fallback (10 mph from 225 deg) is not a reading, so a jump to or
++    # from it is not a wind shift. Without this, one cycle on the fallback reads as
++    # a sharp shift twice: going onto it, and coming off it the cycle after.
++    if _is_static_fallback(weather_prev) or _is_static_fallback(weather_now):
++        return False
++
+     # mean_speed / mean_direction_deg skip missing readings; a real RAWS window
+     # often has gaps, and np.mean over them raises.
+     spd_prev = mean_speed(weather_prev.get("wind_speeds"))
+diff --git a/orchestrator/replay.py b/orchestrator/replay.py
+index b6dfa8e..0104829 100755
+--- a/orchestrator/replay.py
++++ b/orchestrator/replay.py
+@@ -141,7 +141,7 @@ def build_events(scenario: Scenario = "clean",
+       stale_obs        cycle 2's observation arrives 10 h late
+       mislabeled_obs   cycle 2 carries an earlier perimeter, so the fire looks static
+       wind_shift       unchanged; the label marks the Santa Ana interval already in the data
+-      weather_failure  unchanged; replay() breaks the weather service instead
++      weather_failure  unchanged; replay() breaks the weather service for cycle 2 only
+ 
+     Geometry faults are written as separate GeoJSON files under `inject_dir`
+     (replay passes the run directory), so the source file is untouched and the
+@@ -323,10 +323,23 @@ def replay(policies: Policies = "fixed",
+                      cov_scale=INITIAL_COV_SCALE, seed=seed)
+ 
+     # --- a broken weather service, for the weather_failure scenario ----------
++    # Down for the fault cycle only, like the observation faults: the cycles before
++    # and after get the real weather, so cycle 3 shows recovery. Breaking it for the
++    # whole run put every cycle on the static fallback (10 mph from 225 deg), which
++    # grew the simulated fire far past the real one; FARSITE sub-steps then ran into
++    # the 20-minute limit and about half the members failed.
+     weather_fetch = None
+     if scenario == "weather_failure":
++        fault_end = OBS_TIMESTAMPS[FAULT_CYCLE]
++
+         def weather_fetch(start, end):          # noqa: ANN001
+-            raise ConnectionError("weather_failure scenario: service unavailable")
++            if end == fault_end:
++                raise ConnectionError(
++                    f"weather_failure scenario: service unavailable for cycle {FAULT_CYCLE}")
++            from orchestrator import adapter
++            from orchestrator.agents import weather as W
++            return adapter.fetch_weather(start, end,
++                                         lat=W.BORDER2_LAT, lon=W.BORDER2_LON)
+ 
+     nodes = make_nodes(policies, out_dir, lcp_path, members_csv, run_id,
+                        hotspot_path=hotspot_path, weather_fetch=weather_fetch)
+diff --git a/orchestrator/test_replay.py b/orchestrator/test_replay.py
+index 566cdaa..adaf82a 100755
+--- a/orchestrator/test_replay.py
++++ b/orchestrator/test_replay.py
+@@ -387,12 +387,25 @@ class TestFaultsAreDetectable:
+         fixed = run(tmp_path, "fixed", "weather_failure")
+         rule = run(tmp_path, "rule", "weather_failure")
+         wx = lambda r: r.scored["behaviour"]["decisions_per_node"].get("weather", {})
+-        assert wx(fixed).get("fallback_weather", 0) == 3
+-        assert wx(rule).get("fallback_weather", 0) == 3
++        # The service is down for the fault cycle only, so one fallback per run
++        assert wx(fixed).get("fallback_weather", 0) == 1
++        assert wx(rule).get("fallback_weather", 0) == 1
+         # FixedPolicy says "normal" and is overridden; RulePolicy already says so
+-        assert fixed.scored["behaviour"]["guardrail_overrides"] == 3
++        assert fixed.scored["behaviour"]["guardrail_overrides"] == 1
+         assert rule.scored["behaviour"]["guardrail_overrides"] == 0
+ 
++    def test_weather_failure_breaks_only_the_fault_cycle(
++            self, tmp_path, stubbed, perimeters_available):
++        """Cycles 1 and 3 must get the real weather; only cycle 2 falls back.
++        Breaking every cycle put the whole run on the static 10 mph / 225 deg
++        fallback, which is a different (and far slower) experiment."""
++        import pandas as pd
++        r = run(tmp_path, "fixed", "weather_failure")
++        d = pd.read_csv(r.out_dir / "decisions.csv")
++        wx = d[d.node == "weather"].reset_index(drop=True)
++        assert len(wx) == 3
++        assert list(wx.action == "fallback_weather") == [False, True, False]
++
+ 
+ class TestScoringAgainstGroundTruth:
+     """Accuracy must be measured against the true perimeter, not against whatever
+diff --git a/orchestrator/test_weather_fault.py b/orchestrator/test_weather_fault.py
+new file mode 100644
+index 0000000..ac9e576
+--- /dev/null
++++ b/orchestrator/test_weather_fault.py
+@@ -0,0 +1,24 @@
++"""The weather fault is one cycle long, and the static fallback is not a wind shift."""
++from orchestrator import checks
++
++REAL_NE = {"wind_speeds": [8.0, 9.0, 10.0], "wind_directions": [60.0, 65.0, 70.0],
++           "used_fallback": False}
++FALLBACK = {"wind_speeds": [10.0], "wind_directions": [225.0], "used_fallback": True}
++FALLBACK_NO_FLAG = {"wind_speeds": [10.0], "wind_directions": [225.0]}
++REAL_SW = {"wind_speeds": [9.0], "wind_directions": [230.0], "used_fallback": False}
++
++
++def test_real_to_real_shift_is_still_detected():
++    assert checks.wind_shift(REAL_NE, REAL_SW) is True
++
++
++def test_onto_the_fallback_is_not_a_shift():
++    assert checks.wind_shift(REAL_NE, FALLBACK) is False
++
++
++def test_off_the_fallback_is_not_a_shift():
++    assert checks.wind_shift(FALLBACK, REAL_NE) is False
++
++
++def test_fallback_recognised_without_the_flag():
++    assert checks.wind_shift(REAL_NE, FALLBACK_NO_FLAG) is False

@@ -42,14 +42,14 @@ def test_policy_family_rejects_bad_names(bad):
         replay.policy_family(bad)
 
 
-def test_revision_set_queues_both_controls_last_at_the_shared_seed():
-    tail = run_arms.REVISION_ARMS[-2:]
+def test_revision_set_queues_both_controls_after_the_original_18_at_the_shared_seed():
+    # Positions 18-19: the Experiment 4 seed replicates are appended after them.
+    tail = run_arms.REVISION_ARMS[18:20]
     assert [a[1] for a in tail] == ["fixed-infl1.4", "fixed-infl2.0"]
     for _, _, scenario, n, seed in tail:
         assert (scenario, n, seed) == ("clean", 300, run_arms.SEED)
     # The original 18 arms are unchanged and still come first.
-    assert len(run_arms.REVISION_ARMS) == 20
-    assert run_arms.REVISION_ARMS[-3][0] == "llm/clean@4 (E5 pilot)"
+    assert run_arms.REVISION_ARMS[17][0] == "llm/clean@4 (E5 pilot)"
 
 
 def test_already_done_does_not_mistake_fixed_clean_for_a_control(tmp_path):

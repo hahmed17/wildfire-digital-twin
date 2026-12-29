@@ -136,6 +136,15 @@ REVISION_ARMS = (
     # one at every cycle, with no decision, at the rule/LLM arms' seed.
     + [(f"fixed-infl{f}/clean@300", f"fixed-infl{f}", "clean", 300, SEED)
        for f in ("1.4", "2.0")]
+    # Seed replicates for Experiment 4. Every fault arm above is one seed, while
+    # fixed/clean's cycle-2 IoU already spans 0.55-0.75 across REVISION_SEEDS, so
+    # the fault-cost gap (about -0.15 under rule against -0.33 under fixed for a
+    # shifted perimeter) needs a spread of its own. rule/clean is each seed's
+    # reference for the rule arm; fixed/clean at these seeds is already above.
+    + [(f"{p}/{s}@300 seed{sd}", p, s, 300, sd)
+       for sd in REVISION_SEEDS if sd != SEED
+       for p, s in (("rule", "clean"), ("rule", "shifted_obs"),
+                    ("fixed", "shifted_obs"))]
 )
 
 # Hours per arm for the estimate printed before a run. Measured on the corrected
