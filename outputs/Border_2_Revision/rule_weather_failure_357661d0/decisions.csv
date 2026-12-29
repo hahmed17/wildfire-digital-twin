@@ -1,0 +1,13 @@
+sim_time,node,policy,action,reason,overridden_by_guardrail,agent_latency_s,retrieval_s,llm_fallback,window_start,window_hours,tokens,vsize_m,wsize_m,inflation
+2025-01-24T20:41:00+00:00,observation,RulePolicy,accept,All checks passed.,False,0.3972,0.3971,,,,0,,,
+2025-01-24T20:41:00+00:00,weather,RulePolicy,normal,Conditions steady; mean wind 9.2 mph.,False,1.0092,1.009,,2025-01-23T18:22:00+00:00,26.233,0,,,
+2025-01-24T20:41:00+00:00,forecast,rule,,,False,1057.441,0.0,,2025-01-23T18:22:00+00:00,26.233,0,,,
+2025-01-24T20:41:00+00:00,assimilation,RulePolicy,inflate_and_assimilate,Inflate and assimilate: innovation 2.58 (> 2.0) is surprising but believable because every independent check passed; widening the prior spread by 1.4x.,False,0.0015,0.0008,,,,0,200.0,100.0,1.4
+2025-01-25T03:54:00+00:00,observation,RulePolicy,accept,All checks passed.,False,0.0464,0.0463,,,,0,,,
+2025-01-25T03:54:00+00:00,weather,RulePolicy,fallback_weather,No RAWS data for this window; firemap returned its static fallback (10 mph from 225°). Forecast uncertainty is higher than usual.,False,0.0001,0.0,,2025-01-24T20:36:00+00:00,7.217,0,,,
+2025-01-25T03:54:00+00:00,forecast,rule,,,False,1358.606,0.0,,2025-01-24T20:36:00+00:00,7.217,0,,,
+2025-01-25T03:54:00+00:00,assimilation,RulePolicy,assimilate,Plain update: innovation 1.76; all checks consistent.,False,0.0014,0.0009,,,,0,200.0,100.0,1.0
+2025-01-27T00:17:00+00:00,observation,RulePolicy,accept,All checks passed.,False,0.0586,0.0585,,,,0,,,
+2025-01-27T00:17:00+00:00,weather,RulePolicy,normal,Conditions steady; mean wind 3.7 mph.,False,2.4566,2.4564,,2025-01-25T03:49:00+00:00,44.383,0,,,
+2025-01-27T00:17:00+00:00,forecast,rule,,,False,8714.154,0.0,,2025-01-25T03:49:00+00:00,44.383,0,,,
+2025-01-27T00:17:00+00:00,assimilation,RulePolicy,inflate_and_assimilate,Inflate and assimilate: innovation 2.99 (> 2.0) is surprising but believable because every independent check passed; widening the prior spread by 1.4x.,False,0.0015,0.0009,,,,0,200.0,100.0,1.4

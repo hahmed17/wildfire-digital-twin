@@ -1,0 +1,141 @@
+{
+  "cycles": [
+    {
+      "step": 1,
+      "clock": "2025-01-24T20:41:00+00:00",
+      "obs_time": "2025-01-24T20:36:00+00:00",
+      "source": "mapped_perimeter",
+      "synthetic": false,
+      "obs_action": "accept",
+      "weather_action": "normal",
+      "assim_action": "inflate_and_assimilate",
+      "assim_applied": true,
+      "vsize_m": 300.0,
+      "wsize_m": 100.0,
+      "inflation": 2.0,
+      "analysis_area_m2": 14789426.574471485,
+      "observed_area_m2": 17137953.99945778,
+      "divergence_guardrail": false,
+      "divergence_action": null,
+      "divergence": {
+        "ok": true,
+        "reason": "analysis within physical bounds",
+        "centroid_move_m": 2539.8061843300056,
+        "centroid_limit_m": 185421.922,
+        "area_ratio": 6.475834422195955
+      },
+      "iou": 0.713934411525582,
+      "centroid_offset_m": 340.30655736661873,
+      "area_error_m2": -2348527.4249862954,
+      "area_error_frac": -0.13703662788805474,
+      "assimilated_vs_truth_iou": 0.8366184951231093,
+      "assimilated_vs_truth_centroid_m": 116.8476208304642
+    },
+    {
+      "step": 2,
+      "clock": "2025-01-25T03:54:00+00:00",
+      "obs_time": "2025-01-25T03:49:00+00:00",
+      "source": "mapped_perimeter",
+      "synthetic": false,
+      "obs_action": "accept",
+      "weather_action": "normal",
+      "assim_action": "inflate_and_assimilate",
+      "assim_applied": true,
+      "vsize_m": 300.0,
+      "wsize_m": 100.0,
+      "inflation": 2.0,
+      "analysis_area_m2": 21653271.83438959,
+      "observed_area_m2": 25513406.478211343,
+      "divergence_guardrail": false,
+      "divergence_action": null,
+      "divergence": {
+        "ok": true,
+        "reason": "analysis within physical bounds",
+        "centroid_move_m": 508.70386929770234,
+        "centroid_limit_m": 22912.050666666666,
+        "area_ratio": 1.4833336722772517
+      },
+      "iou": 0.7385609122354857,
+      "centroid_offset_m": 119.73560197613314,
+      "area_error_m2": -3860134.6438217536,
+      "area_error_frac": -0.15129828496709524,
+      "assimilated_vs_truth_iou": 0.7937214903708228,
+      "assimilated_vs_truth_centroid_m": 17.07901978790098
+    },
+    {
+      "step": 3,
+      "clock": "2025-01-27T00:17:00+00:00",
+      "obs_time": "2025-01-27T00:12:00+00:00",
+      "source": "mapped_perimeter",
+      "synthetic": false,
+      "obs_action": "accept",
+      "weather_action": "normal",
+      "assim_action": "inflate_and_assimilate",
+      "assim_applied": true,
+      "vsize_m": 300.0,
+      "wsize_m": 100.0,
+      "inflation": 2.0,
+      "analysis_area_m2": 22850609.17636831,
+      "observed_area_m2": 26852486.92410955,
+      "divergence_guardrail": false,
+      "divergence_action": null,
+      "divergence": {
+        "ok": true,
+        "reason": "analysis within physical bounds",
+        "centroid_move_m": 19.38358154520243,
+        "centroid_limit_m": 175752.674,
+        "area_ratio": 1.0796084919193485
+      },
+      "iou": 0.7686226391523194,
+      "centroid_offset_m": 43.629180430013065,
+      "area_error_m2": -4001877.7477412373,
+      "area_error_frac": -0.14903192240820515,
+      "assimilated_vs_truth_iou": 0.8137233824296358,
+      "assimilated_vs_truth_centroid_m": 22.891639903418312
+    }
+  ],
+  "accuracy": {
+    "n_scored_cycles": 3,
+    "iou_mean": 0.7403726543044623,
+    "iou_min": 0.713934411525582,
+    "iou_final": 0.7686226391523194,
+    "abs_area_error_frac_mean": 0.14578894508778506,
+    "centroid_offset_m_mean": 167.89044659092164
+  },
+  "behaviour": {
+    "decisions_total": 9,
+    "decisions_per_node": {
+      "observation": {
+        "accept": 3
+      },
+      "weather": {
+        "normal": 3
+      },
+      "assimilation": {
+        "inflate_and_assimilate": 3
+      }
+    },
+    "guardrail_overrides": 0,
+    "guardrail_override_rate": 0.0,
+    "agent_latency_s_total": 3.8209,
+    "agent_latency_s_max": 1.9831,
+    "llm_decisions": 0,
+    "llm_fallbacks": 0,
+    "llm_fallback_rate": null,
+    "retrieval_s_total": 3.8181000000000003,
+    "decision_s_total": 0.0028000000000000173,
+    "step_exec_s_total": 8853.978,
+    "records_total": 12,
+    "tokens_total": 0,
+    "policies": [
+      "FixedInflatePolicy",
+      "FixedPolicy"
+    ]
+  },
+  "drift_history": [
+    -2.577189071764102,
+    -2.589372389896055,
+    -2.554647375458542
+  ],
+  "disagreements": 3
+}
