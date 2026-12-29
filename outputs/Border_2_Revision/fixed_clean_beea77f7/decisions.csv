@@ -1,0 +1,13 @@
+sim_time,node,policy,action,reason,overridden_by_guardrail,agent_latency_s,retrieval_s,llm_fallback,window_start,window_hours,tokens,vsize_m,wsize_m,inflation
+2025-01-24T20:41:00+00:00,observation,FixedPolicy,accept,FixedPolicy: accept all observations unconditionally (baseline).,False,0.1498,0.1497,,,,0,,,
+2025-01-24T20:41:00+00:00,weather,FixedPolicy,normal,FixedPolicy: mean wind 9.2 mph; no conditional handling (baseline).,False,1.9561,1.9558,,2025-01-23T18:22:00+00:00,26.233,0,,,
+2025-01-24T20:41:00+00:00,forecast,rule,,,False,2812.004,0.0,,2025-01-23T18:22:00+00:00,26.233,0,,,
+2025-01-24T20:41:00+00:00,assimilation,FixedPolicy,assimilate,"FixedPolicy: plain EnKF update with baseline noise (vsize=300, wsize=100).",False,0.0019,0.0012,,,,0,300.0,100.0,1.0
+2025-01-25T03:54:00+00:00,observation,FixedPolicy,accept,FixedPolicy: accept all observations unconditionally (baseline).,False,0.0608,0.0607,,,,0,,,
+2025-01-25T03:54:00+00:00,weather,FixedPolicy,normal,FixedPolicy: mean wind 2.4 mph; no conditional handling (baseline).,False,1.1808,1.1804,,2025-01-24T20:36:00+00:00,7.217,0,,,
+2025-01-25T03:54:00+00:00,forecast,rule,,,False,453.8,0.0,,2025-01-24T20:36:00+00:00,7.217,0,,,
+2025-01-25T03:54:00+00:00,assimilation,FixedPolicy,assimilate,"FixedPolicy: plain EnKF update with baseline noise (vsize=300, wsize=100).",False,0.0018,0.0011,,,,0,300.0,100.0,1.0
+2025-01-27T00:17:00+00:00,observation,FixedPolicy,accept,FixedPolicy: accept all observations unconditionally (baseline).,False,0.0732,0.0731,,,,0,,,
+2025-01-27T00:17:00+00:00,weather,FixedPolicy,normal,FixedPolicy: mean wind 3.7 mph; no conditional handling (baseline).,False,2.2779,2.2774,,2025-01-25T03:49:00+00:00,44.383,0,,,
+2025-01-27T00:17:00+00:00,forecast,rule,,,False,17267.3,0.0,,2025-01-25T03:49:00+00:00,44.383,0,,,
+2025-01-27T00:17:00+00:00,assimilation,FixedPolicy,assimilate,"FixedPolicy: plain EnKF update with baseline noise (vsize=300, wsize=100).",False,0.0019,0.0012,,,,0,300.0,100.0,1.0

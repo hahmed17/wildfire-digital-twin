@@ -1,0 +1,9 @@
+run_id,fire,step,member,N,dist_res,perim_res,ncores,n_parallel_workers,wall_s,cpu_s,peak_mem_mb,status,forecast_interval_min,perimeter_vertex_count,perimeter_area_m2,wind_speed_mph,wind_dir_deg
+new,Border_2_E0p,0,0,8,150,150,1,2,0.001,0.001,,ok,,,,7.0,85.0
+new,Border_2_E0p,0,1,8,150,150,1,2,0.001,0.001,,ok,,,,7.0,85.0
+new,Border_2_E0p,0,2,8,150,150,1,2,0.0,0.0,,ok,,,,7.0,85.0
+new,Border_2_E0p,0,3,8,150,150,1,2,0.0,0.0,,ok,,,,9.5,80.0
+new,Border_2_E0p,0,4,8,150,150,1,2,0.0,0.0,,ok,,,,8.0,70.0
+new,Border_2_E0p,0,5,8,150,150,1,2,0.0,0.0,,ok,,,,7.0,85.0
+new,Border_2_E0p,0,6,8,150,150,1,2,0.0,0.0,,ok,,,,8.0,70.0
+new,Border_2_E0p,0,7,8,150,150,1,2,0.0,0.0,,ok,,,,9.5,80.0

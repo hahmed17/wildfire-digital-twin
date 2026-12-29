@@ -1,0 +1,34 @@
+{
+  "variant": "new_rh_old",
+  "rh": 0.08,
+  "spotting": 0.0,
+  "fuel_moistures": [
+    0,
+    3,
+    4,
+    6,
+    30,
+    60
+  ],
+  "new_parser": true,
+  "N": 48,
+  "valid": 48,
+  "failure_rate": 0.0,
+  "statuses": {
+    "ok": 48
+  },
+  "ensemble_wall_s": 217.4,
+  "ok_member_wall_s_mean": 45.44859547416369,
+  "failed_member_wall_s_mean": null,
+  "failed_over_ok_wall": null,
+  "obs_area_ac": 4234.876916784317,
+  "median_member_area_ac": 21931.262003331427,
+  "median_over_obs": 5.178724773891319,
+  "ens_mean_over_obs": 4.755021517060872,
+  "ens_mean_iou": 0.11751774705465076,
+  "median_member_rate_m_min": 2.834182871948114,
+  "observed_rate_m_min": 0.9412356154065257,
+  "farsite_dt_minutes": 30,
+  "mean_wind_mph": 9.15,
+  "dry_run": false
+}

@@ -1,0 +1,36 @@
+# code state snapshot  2026-12-15T20:45:51Z
+## commit
+c7c05b3503f59d4d353828db2aa426cd95844540
+c7c05b3  2026-12-15 19:38:22 +0000  new weather variance tests
+## uncommitted changes
+## untracked files
+?? 07-farsite-output-latest-timestep-and-open-perimeters.patch
+?? 08-farsite-scratch-dir-from-env.patch
+?? 09-run-arms-revision-set.patch
+?? orchestrator/test_review_fixes.py
+?? outputs/Border_2_Revision/
+?? outputs/e0_offline/
+?? outputs/e0p_farsite/
+?? tools/e0_offline_reanalysis.py
+?? tools/e0p_farsite_sensitivity.py
+## environment
+WDT_FARSITE_TMP=/tmp/farsite_wdt (set in launch command)
+Python 3.11.18
+numpy==2.3.5
+scipy==1.17.1
+pandas==3.1.2
+shapely==2.2.0
+geopandas==1.2.1
+pyproj==3.7.2
+pyogrio==0.12.1
+rasterio==1.4.4
+pydantic==2.14.4
+langgraph==1.3.3
+langchain-openai==1.8.10
+## FARSITE settings
+spot 0 | fuel [[0, 3, 4, 6, 30, 60]] | RH 8 | tmp /tmp/farsite_wdt
+## inputs (md5)
+a6b08410ebac6057a9fd384095842c41  src/TestFARSITE
+f2e51cd884cfbb93cfd1959fb46d1f1b  data/border2_inputs/landscape.lcp
+b2164b4db473341cd7c517eb7082b756  data/border2_inputs/border_2_perimeters.geojson
+eb80c6bcf49cce6cec460a84a592eaee  data/border2_inputs/firms_hotspots.csv

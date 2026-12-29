@@ -1,0 +1,99 @@
+--- a/src/farsite.py	2026-12-15 16:28:43.193942703 +0000
++++ b/src/farsite.py	2026-12-15 16:28:43.267368848 +0000
+@@ -289,12 +289,19 @@
+         if len(gdf) == 0:
+             return None
+ 
+-        # Take the largest polygon over ALL features, not feature 0. The file can
+-        # hold more than one record -- a perimeter per FARSITE timestep, and spot
+-        # fires when spotting is on -- and feature 0 is the earliest or an arbitrary
+-        # one. `Polygon(geom.coords)` also raised on a MultiLineString, which turned
+-        # a successful run into a "failed" member. The fire only grows within a
+-        # sub-step, so the largest polygon is the final main-fire perimeter.
++        # 1. Keep only the perimeters written at the END of the run. FARSITE also
++        #    writes one at every clock-aligned timestep it crosses, so a 30-minute
++        #    sub-step starting at hh:22 crosses hh:30 and writes two perimeters, the
++        #    first a few percent smaller. The old parser took feature 0 -- that
++        #    intermediate perimeter -- on every other sub-step, and the lost growth
++        #    compounded: on Border 2 cycle 1, about 3.4x the observed area instead
++        #    of about 6.8x (E0' spot_only vs new; tools/inspect_farsite_output.py).
++        if "Elapsed_Mi" in gdf.columns and gdf["Elapsed_Mi"].notna().any():
++            gdf = gdf[gdf["Elapsed_Mi"] == gdf["Elapsed_Mi"].max()]
++
++        # 2. Of those, the largest polygon is the main fire (spot fires, when
++        #    spotting is on, are separate, smaller features).
++        from shapely.geometry import MultiPolygon
+         from shapely.ops import polygonize, unary_union
+         polys = []
+         for geom in gdf.geometry:
+@@ -302,9 +309,21 @@
+                 continue
+             if geom.geom_type in ("Polygon", "MultiPolygon"):
+                 polys.extend(getattr(geom, "geoms", [geom]))
+-            else:
+-                polys.extend(polygonize(unary_union(geom)))
+-        polys = [p for p in polys if p.area > 0]
++                continue
++            faces = list(polygonize(unary_union(geom)))
++            if not faces:
++                # 3. An open line: the fire reached the edge of the landscape and
++                #    FARSITE cut the perimeter there. Close it, as the old parser's
++                #    Polygon(coords) did, instead of reporting a failed member.
++                for part in getattr(geom, "geoms", [geom]):
++                    if len(part.coords) < 3:
++                        continue
++                    p = Polygon(part.coords)
++                    if not p.is_valid:
++                        p = p.buffer(0)
++                    faces.extend(p.geoms if isinstance(p, MultiPolygon) else [p])
++            polys.extend(faces)
++        polys = [p for p in polys if not p.is_empty and p.area > 0]
+         if not polys:
+             return None
+         return max(polys, key=lambda p: p.area)
+--- a/orchestrator/test_fix_04_farsite_inputs.py	2026-12-15 16:28:43.269392348 +0000
++++ b/orchestrator/test_fix_04_farsite_inputs.py	2026-12-15 16:28:51.046439027 +0000
+@@ -64,3 +64,43 @@
+     out = f.output_geom()
+     assert out is not None
+     assert out.area == pytest.approx(final.area, rel=1e-3)
++
++
++def test_output_geom_takes_end_of_run_perimeter(tmp_path):
++    """FARSITE writes a perimeter at each clock-aligned timestep it crosses; only
++    the last one (largest Elapsed_Mi) is the end of the sub-step. Here the
++    intermediate one is written first, as on Border 2."""
++    import geopandas as gpd
++    import farsite
++    from shapely.geometry import LineString, Point
++
++    mid = Point(X0, Y0).buffer(1400)
++    end = Point(X0, Y0).buffer(1500)
++    gpd.GeoDataFrame(
++        {"Fire_Type": ["Expanding Fire"] * 2, "Elapsed_Mi": [8.0, 30.0]},
++        geometry=[LineString(mid.exterior.coords), LineString(end.exterior.coords)],
++        crs="EPSG:5070").to_file(tmp_path / "x_out_Perimeters.shp")
++
++    f = farsite.Farsite.__new__(farsite.Farsite)
++    f.outpath = str(tmp_path / "x_out")
++    assert f.output_geom().area == pytest.approx(end.area, rel=1e-3)
++
++
++def test_output_geom_closes_perimeter_cut_at_landscape_edge(tmp_path):
++    """A fire that reaches the landscape edge comes back as an open line. It must
++    still give a polygon (closed, as the old parser did), not a failed member."""
++    import geopandas as gpd
++    import farsite
++    from shapely.geometry import LineString, Point
++
++    ring = list(Point(X0, Y0).buffer(1500).exterior.coords)
++    open_line = LineString(ring[:-8])                     # gap where the edge cut it
++    gpd.GeoDataFrame({"Fire_Type": ["Expanding Fire"], "Elapsed_Mi": [30.0]},
++                     geometry=[open_line], crs="EPSG:5070"
++                     ).to_file(tmp_path / "x_out_Perimeters.shp")
++
++    f = farsite.Farsite.__new__(farsite.Farsite)
++    f.outpath = str(tmp_path / "x_out")
++    out = f.output_geom()
++    assert out is not None and out.is_valid
++    assert out.area > 0.9 * Point(X0, Y0).buffer(1500).area

@@ -1,0 +1,208 @@
+diff --git a/orchestrator/agents/assimilation.py b/orchestrator/agents/assimilation.py
+index c2b37ce..45ebef6 100755
+--- a/orchestrator/agents/assimilation.py
++++ b/orchestrator/agents/assimilation.py
+@@ -164,6 +164,32 @@ class FixedPolicy(AssimilationPolicy):
+         )
+ 
+ 
++@dataclass
++class FixedInflatePolicy(AssimilationPolicy):
++    """FixedPolicy plus a constant inflation factor applied at every cycle.
++
++    A control, not a candidate policy. On Border 2 the rule and language-model
++    policies inflate at every clean cycle, because FARSITE over-predicts spread and
++    the normalized innovation sits near -2.5 to -3.4 throughout. Their accuracy gain
++    over FixedPolicy could therefore come from inflation itself rather than from
++    deciding when to inflate. This arm separates the two: it inflates by the same
++    factor every cycle with no decision at all, so any remaining gap is the
++    agents' judgement.
++    """
++    inflation: float = 1.4
++
++    def decide(self, state: TwinState, signals: Signals) -> AssimilationDecision:
++        return AssimilationDecision(
++            action="inflate_and_assimilate",
++            vsize_m=BASELINE["vsize_m"],
++            wsize_m=BASELINE["wsize_m"],
++            inflation=self.inflation,
++            reason=(f"FixedInflatePolicy: inflate x{self.inflation:g} every cycle, "
++                    f"baseline noise (vsize={BASELINE['vsize_m']:.0f}, "
++                    f"wsize={BASELINE['wsize_m']:.0f}); control arm, no decision."),
++        )
++
++
+ # ---------------------------------------------------------------------------
+ # RulePolicy — pick among the four actions
+ # ---------------------------------------------------------------------------
+diff --git a/orchestrator/replay.py b/orchestrator/replay.py
+index b6dfa8e..ee58f94 100755
+--- a/orchestrator/replay.py
++++ b/orchestrator/replay.py
+@@ -25,6 +25,8 @@ re-run as often as needed without putting `outputs/Border_2_Real/` at risk.
+ """
+ from __future__ import annotations
+ 
++import re
++
+ import json
+ import uuid
+ from dataclasses import dataclass, field
+@@ -80,7 +82,7 @@ OUTPUT_ROOT = config.OUTPUT_DIR / "Border_2_Orchestrator"
+ 
+ Scenario = Literal["clean", "shifted_obs", "stale_obs", "mislabeled_obs",
+                    "wind_shift", "weather_failure"]
+-Policies = Literal["fixed", "rule", "llm"]
++Policies = str   # "fixed" | "rule" | "llm" | "fixed-infl<factor>"
+ 
+ # Which cycle carries the fault. Cycle 2 of 3, so there is an established state
+ # before it (the first-observation guardrail would otherwise force acceptance) and
+@@ -201,6 +203,40 @@ def build_events(scenario: Scenario = "clean",
+ # Policy registry
+ # ---------------------------------------------------------------------------
+ 
++# A fixed-inflation control: "fixed-infl1.4" is FixedPolicy everywhere except that
++# the assimilation step always inflates by 1.4. Named in the policy string, so the
++# run directory, config.json and _already_done all tell the controls apart from
++# plain "fixed" without any other change.
++_FIXED_INFL = re.compile(r"^fixed-infl(\d+(?:\.\d+)?)$")
++
++
++def policy_family(policies: str):
++    """(observation, weather, assimilation) policies for a policy-family name."""
++    from orchestrator.agents import assimilation as A
++    from orchestrator.agents import observation as O
++    from orchestrator.agents import weather as W
++
++    if policies == "fixed":
++        return O.FixedPolicy(), W.FixedPolicy(), A.FixedPolicy()
++    if policies == "rule":
++        return O.RulePolicy(), W.RulePolicy(), A.RulePolicy()
++    if policies == "llm":
++        # All three agents use the LLM (one shared model, fixed for every run:
++        # orchestrator/llm.py).
++        from orchestrator.llm import get_llm
++        llm = get_llm()
++        return O.LLMPolicy(llm), W.LLMPolicy(llm), A.LLMPolicy(llm)
++    m = _FIXED_INFL.match(policies)
++    if m:
++        factor = float(m.group(1))
++        if not 1.0 <= factor <= 3.0:     # AssimilationDecision.inflation's bounds
++            raise ValueError(f"inflation {factor} outside [1, 3] in {policies!r}")
++        return (O.FixedPolicy(), W.FixedPolicy(),
++                A.FixedInflatePolicy(inflation=factor))
++    raise ValueError(f"unknown policies {policies!r}; expected 'fixed', 'rule', "
++                     "'llm' or 'fixed-infl<factor>'")
++
++
+ def make_nodes(policies: Policies, run_dir: Path, lcp_path: str | Path,
+                members_csv: Path, run_id: str,
+                hotspot_path: str | None = HOTSPOT_FILE,
+@@ -215,18 +251,7 @@ def make_nodes(policies: Policies, run_dir: Path, lcp_path: str | Path,
+     from orchestrator.agents import observation as O
+     from orchestrator.agents import weather as W
+ 
+-    if policies == "fixed":
+-        obs_p, wx_p, as_p = O.FixedPolicy(), W.FixedPolicy(), A.FixedPolicy()
+-    elif policies == "rule":
+-        obs_p, wx_p, as_p = O.RulePolicy(), W.RulePolicy(), A.RulePolicy()
+-    elif policies == "llm":
+-        # All three agents use the LLM (one shared model, fixed for every run:
+-        # orchestrator/llm.py).
+-        from orchestrator.llm import get_llm
+-        llm = get_llm()
+-        obs_p, wx_p, as_p = O.LLMPolicy(llm), W.LLMPolicy(llm), A.LLMPolicy(llm)
+-    else:
+-        raise ValueError(f"unknown policies {policies!r}; expected 'fixed', 'rule' or 'llm'")
++    obs_p, wx_p, as_p = policy_family(policies)
+ 
+     nodes = {
+         "receive": steps.receive,
+diff --git a/orchestrator/run_arms.py b/orchestrator/run_arms.py
+index 7aadb48..8b6d0ac 100755
+--- a/orchestrator/run_arms.py
++++ b/orchestrator/run_arms.py
+@@ -129,6 +129,13 @@ REVISION_ARMS = (
+     + [(f"{p}/{s}@300", p, s, 300, SEED)
+        for s in FAULT_SCENARIOS for p in ("fixed", "rule", "llm")]
+     + [("llm/clean@4 (E5 pilot)", "llm", "clean", 4, SEED)]
++    # Inflation controls, queued last. The rule and LLM policies inflated at every
++    # clean cycle (innovation -2.5 to -3.4: FARSITE over-predicts spread), so their
++    # gain over fixed/clean could be inflation itself rather than deciding when to
++    # inflate. These inflate by the rule policy's factor and by the LLM's usual
++    # one at every cycle, with no decision, at the rule/LLM arms' seed.
++    + [(f"fixed-infl{f}/clean@300", f"fixed-infl{f}", "clean", 300, SEED)
++       for f in ("1.4", "2.0")]
+ )
+ 
+ # Hours per arm for the estimate printed before a run. Measured on the corrected
+diff --git a/orchestrator/test_inflation_controls.py b/orchestrator/test_inflation_controls.py
+new file mode 100644
+index 0000000..a94bed9
+--- /dev/null
++++ b/orchestrator/test_inflation_controls.py
+@@ -0,0 +1,64 @@
++"""Fixed-inflation control arms (patch 10).
++
++The rule and LLM policies inflate at every clean Border 2 cycle, so the controls
++inflate by a constant factor with no decision. These tests pin that the control
++really is FixedPolicy plus inflation and nothing else, and that run_arms queues it
++under a name that _already_done cannot confuse with plain "fixed".
++"""
++from __future__ import annotations
++
++import pytest
++
++from orchestrator import replay, run_arms
++from orchestrator.agents import assimilation as A
++from orchestrator.agents import observation as O
++from orchestrator.agents import weather as W
++from orchestrator.state import BASELINE
++
++
++@pytest.mark.parametrize("name,factor", [("fixed-infl1.4", 1.4), ("fixed-infl2.0", 2.0)])
++def test_policy_family_builds_fixed_plus_inflation(name, factor):
++    obs_p, wx_p, as_p = replay.policy_family(name)
++    assert type(obs_p) is O.FixedPolicy
++    assert type(wx_p) is W.FixedPolicy
++    assert isinstance(as_p, A.FixedInflatePolicy)
++    v = as_p.decide({}, None)
++    assert v.action == "inflate_and_assimilate"
++    assert v.inflation == pytest.approx(factor)
++    # Same noise as FixedPolicy, so the only difference from fixed/clean is inflation.
++    assert v.vsize_m == BASELINE["vsize_m"]
++    assert v.wsize_m == BASELINE["wsize_m"]
++
++
++def test_policy_family_still_builds_the_original_three():
++    assert type(replay.policy_family("fixed")[2]) is A.FixedPolicy
++    assert type(replay.policy_family("rule")[2]) is A.RulePolicy
++
++
++@pytest.mark.parametrize("bad", ["fixed-infl", "fixed-infl0.5", "fixed-infl3.5",
++                                 "fixedinfl1.4", "rules"])
++def test_policy_family_rejects_bad_names(bad):
++    with pytest.raises(ValueError):
++        replay.policy_family(bad)
++
++
++def test_revision_set_queues_both_controls_last_at_the_shared_seed():
++    tail = run_arms.REVISION_ARMS[-2:]
++    assert [a[1] for a in tail] == ["fixed-infl1.4", "fixed-infl2.0"]
++    for _, _, scenario, n, seed in tail:
++        assert (scenario, n, seed) == ("clean", 300, run_arms.SEED)
++    # The original 18 arms are unchanged and still come first.
++    assert len(run_arms.REVISION_ARMS) == 20
++    assert run_arms.REVISION_ARMS[-3][0] == "llm/clean@4 (E5 pilot)"
++
++
++def test_already_done_does_not_mistake_fixed_clean_for_a_control(tmp_path):
++    import json
++    d = tmp_path / "fixed_clean_abcd1234"
++    d.mkdir()
++    (d / "metrics.json").write_text("{}")
++    (d / "config.json").write_text(json.dumps(
++        {"ensemble_size_override": 300, "seed": run_arms.SEED}))
++    assert run_arms._already_done(tmp_path, "fixed", "clean", 300, run_arms.SEED) == d
++    assert run_arms._already_done(tmp_path, "fixed-infl1.4", "clean", 300,
++                                  run_arms.SEED) is None
