@@ -1,3 +1,4 @@
+from pathlib import Path
 import sys
 import os
 
@@ -8,7 +9,6 @@ os.environ["WDT_FARSITE_TMP"] = "/tmp/farsite_baseline"
 import csv
 import time
 import uuid
-from pathlib import Path
 import shutil
 
 import numpy as np
