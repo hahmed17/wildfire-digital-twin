@@ -1,0 +1,13 @@
+sim_time,node,policy,action,reason,overridden_by_guardrail,agent_latency_s,retrieval_s,llm_fallback,window_start,window_hours,tokens,vsize_m,wsize_m,inflation
+2025-01-24T20:41:00+00:00,observation,RulePolicy,accept,All checks passed.,False,0.1008,0.1006,,,,0,,,
+2025-01-24T20:41:00+00:00,weather,RulePolicy,normal,Conditions steady; mean wind 9.2 mph.,False,1.3215,1.3213,,2025-01-23T18:22:00+00:00,26.233,0,,,
+2025-01-24T20:41:00+00:00,forecast,rule,,,False,1418.919,0.0,,2025-01-23T18:22:00+00:00,26.233,0,,,
+2025-01-24T20:41:00+00:00,assimilation,RulePolicy,inflate_and_assimilate,Inflate and assimilate: innovation 2.73 (> 2.0) is surprising but believable because every independent check passed; widening the prior spread by 1.4x.,False,0.0015,0.0009,,,,0,200.0,100.0,1.4
+2025-01-25T03:54:00+00:00,observation,RulePolicy,accept,All checks passed.,False,0.0429,0.0428,,,,0,,,
+2025-01-25T03:54:00+00:00,weather,RulePolicy,wind_shift_detected,Wind shifted sharply since the last window (> 45° or > 10 mph); mean wind now 2.4 mph. A surprising observation this cycle is likely real.,False,2.0536,2.0533,,2025-01-24T20:36:00+00:00,7.217,0,,,
+2025-01-25T03:54:00+00:00,forecast,rule,,,False,173.416,0.0,,2025-01-24T20:36:00+00:00,7.217,0,,,
+2025-01-25T03:54:00+00:00,assimilation,RulePolicy,inflate_and_assimilate,Inflate and assimilate: innovation 3.37 (> 2.0) is surprising but believable because a wind shift was detected; widening the prior spread by 1.4x.,False,0.0015,0.0009,,,,0,200.0,100.0,1.4
+2025-01-27T00:17:00+00:00,observation,RulePolicy,accept,All checks passed.,False,0.0529,0.0529,,,,0,,,
+2025-01-27T00:17:00+00:00,weather,RulePolicy,normal,Conditions steady; mean wind 3.7 mph.,False,1.0575,1.0571,,2025-01-25T03:49:00+00:00,44.383,0,,,
+2025-01-27T00:17:00+00:00,forecast,rule,,,False,7943.973,0.0,,2025-01-25T03:49:00+00:00,44.383,0,,,
+2025-01-27T00:17:00+00:00,assimilation,RulePolicy,inflate_and_assimilate,Inflate and assimilate: innovation 2.61 (> 2.0) is surprising but believable because every independent check passed; widening the prior spread by 1.4x.,False,0.0016,0.0009,,,,0,200.0,100.0,1.4
