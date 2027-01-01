@@ -288,6 +288,7 @@ for t in range(n_timesteps):
         initial_state     = current_state,
         observation_state = observation_state,
         observation_time  = t_end,
+        start_time        = t_start,   # FARSITE runs t_start -> t_end, as the orchestrator does
         X                 = X,
         n_vertex          = N_VERTEX,
         n_samples         = N_SAMPLES,

@@ -423,9 +423,19 @@ def step(
     steps_csv=None,
     fire_name='unknown',
     run_id=None,
+    start_time=None,     # datetime – start of the forecast interval
 ):
     """
     One full assimilation cycle: run_ensemble → enkf_update → optional checkpointing.
+
+    FARSITE starts each member at `start_time`, the beginning of the interval the
+    forecast covers, and runs it for `dt`. `observation_time` is when the forecast
+    must reach, used for the steps log. Without `start_time` the members start at
+    `observation_time`, as this function did before the argument existed: a
+    simulation that begins at the end of the interval. Its growth is unchanged
+    (it depends on wind and fuels, not the clock), but which members FARSITE
+    fails on does change, so the valid ensemble and everything downstream differ
+    from a run started at the right time.
 
     This is the interface the agentic orchestrator calls. The orchestrator can override
     N (n_samples), resolution (dist_res / perim_res), and n_workers at each step based
@@ -444,7 +454,7 @@ def step(
     t0_ens = time.time()
     ens = run_ensemble(
         initial_state=initial_state,
-        observation_time=observation_time,
+        observation_time=start_time if start_time is not None else observation_time,
         n_states=n_states,
         n_vertex=n_vertex,
         n_samples=n_samples,
